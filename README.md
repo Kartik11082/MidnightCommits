@@ -12,13 +12,15 @@ A streaming pipeline that pulls live GitHub events, tags each one as day or nigh
 ## How it works
 ```
 GitHub /events -> poller.py -> "github.raw" -> enricher.py -> "midnight-commits" -> indexer.py -> PostgreSQL events table
+                                                                     |                                  |
+                                                                     +-------> api.py (/ws, /stats) <---+
 ```
 - `poller.py` fetches all 3 pages of `https://api.github.com/events` at GitHub's poll interval and publishes every event unchanged, keyed by repo.
 - `enricher.py` adds features from the event itself and from cached `/users`, `/repos/{repo}/commits/{sha}` and `/repos/{repo}` lookups, skipping lower-priority lookups as the rate limit runs low.
 - `location.py` matches the profile location to a city or country (geonamescache, offline); local time comes from its timezone and DAY or NIGHT from the sun's elevation there (`astral`).
 - A push is tagged "panic" if its head commit message has a whole-word panic word (fix, bug, hotfix, urgent, revert...), is a revert, or went to a `hotfix/` branch.
-- `backend.py` and the React UI still expect the old message shape and the removed `commits` table, so they don't work until they are rebuilt on the `events` table.
-- `backend.py` streams Kafka messages to the browser over WebSocket and serves `/stats/leaderboard`, `/stats/panic`, `/stats/hourly` and `/stats/total` from PostgreSQL.
+- `api.py` runs one Kafka reader on `midnight-commits` and sends each enriched event, unchanged, to every WebSocket client on `/ws`. It also serves `/stats/leaderboard` (top cities), `/stats/panic` (panic vs. normal pushes by people), `/stats/hourly` (events by local hour) and `/stats/total` from the `events` table.
+- The React UI still expects the old message shape (`type`, `ref_type`, `description`, `lat`, `lon`), so it doesn't show the new events until it is rebuilt.
 
 ## Layout
 ```
@@ -26,9 +28,10 @@ poller.py              GitHub events -> Kafka "github.raw", unchanged
 enricher.py            "github.raw" -> features -> Kafka "midnight-commits"
 location.py            profile location -> city/country, local time, day/night
 indexer.py             "midnight-commits" -> PostgreSQL events table
-backend.py             FastAPI: /ws stream and /stats REST endpoints (port 8000)
+api.py                 FastAPI: /ws live stream and /stats REST endpoints (port 8000)
 schema.sql             events table and indexes (loaded by the Postgres container)
-docker-compose.yml     Zookeeper, Kafka (9092), PostgreSQL (5432)
+docker-compose.yml     Kafka in KRaft mode (127.0.0.1:9092), PostgreSQL (5432), poller, enricher, indexer, api (127.0.0.1:8000)
+Dockerfile             one image for the poller, enricher, indexer and api containers
 midnight-commit-ui/    React app: globe with sun position, charts, release ticker
 Expirements/           early data-collection script and a sample CSV
 ARCHITECTURE.md        component and endpoint reference
@@ -38,7 +41,7 @@ ARCHITECTURE.md        component and endpoint reference
 Create `.env` in the repo root:
 ```
 GITHUB_TOKEN=your_github_token
-KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=midnight_db
@@ -46,11 +49,17 @@ DB_USER=admin
 DB_PASS=your_db_password
 ```
 `DB_USER`, `DB_PASS` and `DB_NAME` must match the Postgres settings in `docker-compose.yml`.
+The containers read the same `.env`, but `docker-compose.yml` points them at `kafka:9092` and `postgres` instead.
 
 ```bash
-docker-compose up -d              # Kafka, Zookeeper, PostgreSQL
+docker compose up -d --build      # Kafka, PostgreSQL, poller, enricher, indexer, api
+docker compose logs -f poller enricher indexer api
+curl http://127.0.0.1:8000/stats/total
+```
+
+To run one script on your machine instead (e.g. while changing it), stop its container first so the two don't both run:
+```bash
+docker compose stop enricher
 uv sync
-uv run python poller.py           # terminal 1
-uv run python enricher.py         # terminal 2
-uv run python indexer.py          # terminal 3
+uv run python enricher.py
 ```

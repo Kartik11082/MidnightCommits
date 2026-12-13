@@ -22,7 +22,7 @@ Kafka is more than this data volume needs (a few events per second; Postgres alo
 | 3 | `PushEvent` payloads no longer include `commits` (GitHub change, rollout planned Oct 2025). | Panic tag only fires for deletes; `message_length` is always 0. | Fixed: head commit fetched per push. |
 | 4 | UI charts use hard-coded, randomly incremented data. `App.js` never calls `/stats/*`; `Dashboard.js` is not imported; `socket.io-client` is unused. | Only the globe and release ticker show real data. | Open, frontend (out of scope). |
 | 5 | One `/users/{name}` call per event, no cache; `/events` polled every 5 s. | Can exhaust the 5,000/hour token limit in under 15 minutes. | Fixed: user cache, 60 s `X-Poll-Interval`, ETag. |
-| 6 | Each browser tab creates its own Kafka consumer in `/ws`. | Broker load grows with viewers. | Open. |
+| 6 | Each browser tab creates its own Kafka consumer in `/ws`. | Broker load grows with viewers. | Fixed: `api.py` runs one shared reader for all clients. |
 | 7 | Only `PushEvent`, `CreateEvent` and `DeleteEvent` are kept, and any event without a matched location is dropped before Kafka. | About two-thirds of the feed is never captured; dropped events can't be recovered. | Open (Stage 2). |
 | 8 | Panic keywords match substrings (`fix` matches "prefix", `bug` matches "debug"). | False panic tags. | Open (Stage 3). |
 

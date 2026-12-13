@@ -1,21 +1,48 @@
 version: '3.8'
-services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.4.0
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
 
+# Shared settings for the poller, enricher and indexer containers.
+# Compose ignores top-level keys starting with "x-"; &pipeline names this
+# block so each service can copy it in with "<<: *pipeline".
+x-pipeline: &pipeline
+  build: .
+  env_file: .env
+  # These override the host addresses in .env: inside the Compose network,
+  # Kafka is "kafka:9092" (the INTERNAL listener) and Postgres is "postgres".
+  environment:
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    DB_HOST: postgres
+    DB_PORT: "5432"
+  depends_on:
+    - kafka
+    - postgres
+  # depends_on only waits for the containers to start, not for Kafka to be
+  # ready, so a script that starts too early crashes (NoBrokersAvailable)
+  # and is restarted until Kafka answers.
+  restart: unless-stopped
+
+services:
   kafka:
     image: confluentinc/cp-kafka:7.4.0
-    depends_on:
-      - zookeeper
     ports:
-      - "9092:9092"
+      # Only this machine can reach Kafka: host port 9092 -> the HOST listener.
+      - "127.0.0.1:9092:19092"
     environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      # KRaft mode: this one node is both the broker and the controller
+      # (the cluster coordinator ZooKeeper used to be).
+      # CLUSTER_ID was generated once with `kafka-storage random-uuid`.
+      CLUSTER_ID: NOfgu70HTjimJCSVkBXzSw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Two client listeners. A client connects to any address, then Kafka
+      # tells it the "advertised" address to use from then on:
+      #   INTERNAL: containers on the Compose network -> kafka:9092
+      #   HOST:     tools on this machine             -> 127.0.0.1:9092
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,HOST://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://127.0.0.1:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
   postgres:
@@ -29,6 +56,26 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql
+
+  # The pipeline: one image (Dockerfile), one script per container.
+  # Settings shared by all three are in x-pipeline at the top.
+  poller:
+    <<: *pipeline
+    command: python poller.py
+
+  enricher:
+    <<: *pipeline
+    command: python enricher.py
+
+  indexer:
+    <<: *pipeline
+    command: python indexer.py
+
+  api:
+    <<: *pipeline
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    ports:
+      - "127.0.0.1:8000:8000"
 
 volumes:
   postgres_data:

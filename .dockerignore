@@ -1,0 +1,8 @@
+# Keep secrets and large folders out of the image build.
+.env
+.env.*
+.git
+.venv
+__pycache__
+midnight-commit-ui
+Expirements
