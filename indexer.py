@@ -34,30 +34,9 @@ def main():
         group_id="indexer-group",
     )
 
+    # The commits table is created by schema.sql (loaded by the Postgres container).
     conn = get_db_connection()
     cursor = conn.cursor()
-
-    # Ensure table exists
-    print("🛠️ Checking DB Schema...")
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS commits (
-            id BIGINT PRIMARY KEY,
-            github_user VARCHAR(255),
-            repo_name VARCHAR(255),
-            city VARCHAR(255),
-            latitude FLOAT,
-            longitude FLOAT,
-            status VARCHAR(50),
-            message_length INT,
-            is_panic BOOLEAN,
-            committed_at TIMESTAMP,
-            event_type VARCHAR(50),
-            ref_type VARCHAR(50),
-            description TEXT
-        );
-    """)
-    conn.commit()
-    print("✅ Table 'commits' ready.")
 
     try:
         for msg in consumer:
