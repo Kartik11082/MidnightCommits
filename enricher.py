@@ -1,16 +1,21 @@
 """
 Midnight Commits - Enricher
 Reads raw GitHub events from Kafka, adds features, and publishes the
-enriched events. This version adds only the fields that need no lookups.
+enriched events. Features come from the event itself and from cached
+GitHub API lookups (the actor's profile).
 """
 
 import datetime
+import functools
 import json
 import os
 import re
 
+import requests
 from dotenv import load_dotenv
 from kafka import KafkaConsumer, KafkaProducer
+
+from location import local_time_features, match_location
 
 load_dotenv()
 
@@ -20,12 +25,59 @@ RAW_TOPIC = "github.raw"
 ENRICHED_TOPIC = "github.enriched"
 # Bump whenever an enrichment rule changes, so rows from old and new rules
 # can be told apart after a replay.
-ENRICHMENT_VERSION = 2
+ENRICHMENT_VERSION = 3
 
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
+# One connection pool for every API call. The timeout matters: without one,
+# a hung request would stall the enricher forever.
+github = requests.Session()
+github.headers["Authorization"] = f"token {os.getenv('GITHUB_TOKEN')}"
+API_TIMEOUT_S = 10
+# Lookup caches are capped so a long run can't grow memory without bound
+CACHE_SIZE = 50_000
+
 SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")  # v1.2.3 or 1.2.3, suffixes ignored
 BUG_LABEL = re.compile(r"\bbug\b", re.IGNORECASE)  # "bug", "type: bug", not "debug"
+
+
+# --- GitHub API lookups ---
+
+
+def github_get(path):
+    """GET an API path. Returns the JSON body, or None on 404 (deleted user,
+    private or removed repo). Other errors raise."""
+    resp = github.get(f"https://api.github.com{path}", timeout=API_TIMEOUT_S)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    return resp.json()
+
+
+@functools.lru_cache(maxsize=CACHE_SIZE)
+def get_user(login):
+    """The parts of a profile the enricher uses, or None if the account is
+    gone. Cached per user, "no location" included: one call per user, not per
+    event. Errors raise, and lru_cache doesn't cache them, so they're retried
+    the next time the user appears."""
+    user = github_get(f"/users/{login}")
+    if user is None:
+        return None
+    return {"location": user.get("location")}
+
+
+def fetch_lookups(event):
+    """Make the API calls this event needs. Bots are never looked up.
+    A failed call is logged and its fields stay None."""
+    lookups = {"user": None}
+    login = event["actor"]["login"]
+    if login.endswith("[bot]"):
+        return lookups
+    try:
+        lookups["user"] = get_user(login)
+    except requests.RequestException as e:
+        print(f"⚠️ User lookup failed for {login}: {e}")
+    return lookups
 
 
 def to_iso(dt):
@@ -149,11 +201,18 @@ def type_features(event):
         return {}
 
 
-def enrich(event, ingest_time):
-    """Turn one raw GitHub event into an enriched event (a flat dict)."""
+def enrich(event, ingest_time, lookups):
+    """Turn one raw GitHub event plus its API lookups into an enriched event
+    (a flat dict). Pure: the same inputs always give the same output."""
     event_time = parse_time(event["created_at"])
     actor = event["actor"]["login"]
     org = event.get("org")
+    user = lookups["user"]
+
+    location_raw = user["location"] if user else None
+    location = match_location(location_raw)
+    features = type_features(event)
+    features["location_raw"] = location_raw
 
     return {
         "id": int(event["id"]),
@@ -166,7 +225,9 @@ def enrich(event, ingest_time):
         "is_bot": actor.endswith("[bot]"),
         "repo": event["repo"]["name"],
         "org": org["login"] if org else None,
-        "features": type_features(event),
+        **location,
+        **local_time_features(event_time, location),
+        "features": features,
         "enrichment_version": ENRICHMENT_VERSION,
         "source": "api",
     }
@@ -185,6 +246,10 @@ def main():
         group_id="enricher",
         auto_offset_reset="earliest",
         enable_auto_commit=False,
+        # Each event can now wait on API calls. Small batches keep one batch
+        # well inside max_poll_interval_ms (5 min); past that Kafka assumes
+        # the enricher died, and the batch is re-read and re-looked-up.
+        max_poll_records=50,
         value_deserializer=lambda value: json.loads(value.decode("utf-8")),
     )
     producer = KafkaProducer(
@@ -201,20 +266,22 @@ def main():
 
             count = 0
             bots = 0
+            located = 0
             for records in batches.values():
                 for msg in records:
                     # Kafka's message timestamp is when the poller saw the event
                     ingest_time = datetime.datetime.fromtimestamp(
                         msg.timestamp / 1000, tz=datetime.timezone.utc
                     )
-                    enriched = enrich(msg.value, ingest_time)
+                    enriched = enrich(msg.value, ingest_time, fetch_lookups(msg.value))
                     producer.send(ENRICHED_TOPIC, key=enriched["repo"], value=enriched)
                     count += 1
                     bots += enriched["is_bot"]
+                    located += enriched["location_confidence"] != "none"
 
             producer.flush()
             consumer.commit()
-            print(f"✨ Enriched {count} events ({bots} by bots)")
+            print(f"✨ Enriched {count} events ({bots} by bots, {located} located)")
 
     except KeyboardInterrupt:
         print("\n🛑 Enricher stopped.")
