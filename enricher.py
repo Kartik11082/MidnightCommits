@@ -10,6 +10,7 @@ import functools
 import json
 import os
 import re
+import time
 
 import requests
 from dotenv import load_dotenv
@@ -25,7 +26,7 @@ RAW_TOPIC = "github.raw"
 ENRICHED_TOPIC = "github.enriched"
 # Bump whenever an enrichment rule changes, so rows from old and new rules
 # can be told apart after a replay.
-ENRICHMENT_VERSION = 5
+ENRICHMENT_VERSION = 6
 
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
@@ -36,6 +37,14 @@ github.headers["Authorization"] = f"token {os.getenv('GITHUB_TOKEN')}"
 API_TIMEOUT_S = 10
 # Lookup caches are capped so a long run can't grow memory without bound
 CACHE_SIZE = 50_000
+
+# API budget. The token allows 5,000 calls an hour, shared with the poller.
+# Each kind of lookup stops while fewer calls than its reserve are left, so
+# as the budget runs down repo lookups stop first, then commits, then users,
+# and the last 300 calls stay free for the poller.
+RESERVE = {"user": 300, "commit": 600, "repo": 900}
+# What GitHub's X-RateLimit headers said on the last response
+rate_limit = {"remaining": None, "reset": 0.0}
 
 SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")  # v1.2.3 or 1.2.3, suffixes ignored
 BUG_LABEL = re.compile(r"\bbug\b", re.IGNORECASE)  # "bug", "type: bug", not "debug"
@@ -77,10 +86,29 @@ LANGUAGES = {
 # --- GitHub API lookups ---
 
 
-def github_get(path):
-    """GET an API path. Returns the JSON body, or None on 404 (deleted user,
-    private or removed repo). Other errors raise."""
+class LookupSkipped(Exception):
+    """A lookup the budget couldn't afford."""
+
+
+def can_afford(kind):
+    # Once the hour window has reset, the last count is stale: allow the
+    # call, and its response tells us the new count. Without this, skipping
+    # every call would mean never seeing a fresh count, and skipping forever.
+    if rate_limit["remaining"] is None or time.time() >= rate_limit["reset"]:
+        return True
+    return rate_limit["remaining"] > RESERVE[kind]
+
+
+def github_get(path, kind):
+    """GET an API path for a kind of lookup (user, commit, repo). Returns the
+    JSON body, or None on 404 (deleted user, private or removed repo). Raises
+    LookupSkipped if the budget can't afford it; other errors raise too."""
+    if not can_afford(kind):
+        raise LookupSkipped(kind)
     resp = github.get(f"https://api.github.com{path}", timeout=API_TIMEOUT_S)
+    if "X-RateLimit-Remaining" in resp.headers:
+        rate_limit["remaining"] = int(resp.headers["X-RateLimit-Remaining"])
+        rate_limit["reset"] = float(resp.headers["X-RateLimit-Reset"])
     if resp.status_code == 404:
         return None
     resp.raise_for_status()
@@ -91,9 +119,10 @@ def github_get(path):
 def get_user(login):
     """The parts of a profile the enricher uses, or None if the account is
     gone. Cached per user, "no location" included: one call per user, not per
-    event. Errors raise, and lru_cache doesn't cache them, so they're retried
-    the next time the user appears."""
-    user = github_get(f"/users/{login}")
+    event. Errors and budget skips raise, and lru_cache doesn't cache them,
+    so they're retried the next time the user appears. A cache hit costs no
+    call, so it's served even when the budget is low."""
+    user = github_get(f"/users/{login}", "user")
     if user is None:
         return None
     return {
@@ -106,7 +135,7 @@ def get_commit(repo, sha):
     """The parts of a commit the enricher uses, or None if it's gone. Push
     payloads no longer list commits, only the head SHA, so this is one call
     per push. Not cached: every push has a new SHA."""
-    commit = github_get(f"/repos/{repo}/commits/{sha}")
+    commit = github_get(f"/repos/{repo}/commits/{sha}", "commit")
     if commit is None:
         return None
     return {
@@ -124,7 +153,7 @@ def get_commit(repo, sha):
 def get_repo(repo):
     """The parts of a repository the enricher uses, or None if it's private
     or gone. Cached per repo."""
-    data = github_get(f"/repos/{repo}")
+    data = github_get(f"/repos/{repo}", "repo")
     if data is None:
         return None
     return {
@@ -135,27 +164,29 @@ def get_repo(repo):
     }
 
 
-def fetch_lookups(event):
-    """Make the API calls this event needs. Bots are never looked up.
-    A failed call is logged and its fields stay None."""
-    lookups = {"user": None, "commit": None, "repo": None}
-    login = event["actor"]["login"]
-    if login.endswith("[bot]"):
-        return lookups
+def lookup(lookups, kind, get, *args):
+    """Run one lookup into lookups[kind]. A budget skip is recorded in
+    lookups["skipped"]; a failed call is logged. Either way the field stays None."""
     try:
-        lookups["user"] = get_user(login)
+        lookups[kind] = get(*args)
+    except LookupSkipped:
+        lookups["skipped"].append(kind)
     except requests.RequestException as e:
-        print(f"⚠️ User lookup failed for {login}: {e}")
+        print(f"⚠️ {kind} lookup failed for {args}: {e}")
+
+
+def fetch_lookups(event):
+    """Make the API calls this event needs, in priority order: user, commit,
+    repo. Bots are never looked up."""
+    lookups = {"user": None, "commit": None, "repo": None, "skipped": []}
+    if event["actor"]["login"].endswith("[bot]"):
+        return lookups
+    repo = event["repo"]["name"]
+    lookup(lookups, "user", get_user, event["actor"]["login"])
     head = event["payload"].get("head") if event["type"] == "PushEvent" else None
     if head:
-        try:
-            lookups["commit"] = get_commit(event["repo"]["name"], head)
-        except requests.RequestException as e:
-            print(f"⚠️ Commit lookup failed for {head[:7]}: {e}")
-    try:
-        lookups["repo"] = get_repo(event["repo"]["name"])
-    except requests.RequestException as e:
-        print(f"⚠️ Repo lookup failed for {event['repo']['name']}: {e}")
+        lookup(lookups, "commit", get_commit, repo, head)
+    lookup(lookups, "repo", get_repo, repo)
     return lookups
 
 
@@ -374,6 +405,7 @@ def enrich(event, ingest_time, lookups):
     location = match_location(location_raw)
     features = type_features(event)
     features["location_raw"] = location_raw
+    features["lookups_skipped"] = lookups["skipped"]
     if user:
         features.update(user_features(user, event_time))
     if lookups["commit"]:
@@ -442,6 +474,7 @@ def main():
             count = 0
             bots = 0
             located = 0
+            skipped = 0
             for records in batches.values():
                 for msg in records:
                     # Kafka's message timestamp is when the poller saw the event
@@ -453,10 +486,14 @@ def main():
                     count += 1
                     bots += enriched["is_bot"]
                     located += enriched["location_confidence"] != "none"
+                    skipped += bool(enriched["features"]["lookups_skipped"])
 
             producer.flush()
             consumer.commit()
-            print(f"✨ Enriched {count} events ({bots} by bots, {located} located)")
+            print(
+                f"✨ Enriched {count} events ({bots} by bots, {located} located, "
+                f"{skipped} with lookups skipped; rate limit left: {rate_limit['remaining']})"
+            )
 
     except KeyboardInterrupt:
         print("\n🛑 Enricher stopped.")
