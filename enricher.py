@@ -21,9 +21,7 @@ from location import local_time_features, match_location
 load_dotenv()
 
 RAW_TOPIC = "github.raw"
-# A new topic while producer.py still writes the old message shape to
-# "midnight-commits"; the indexer and API move over when producer.py retires.
-ENRICHED_TOPIC = "github.enriched"
+ENRICHED_TOPIC = "midnight-commits"
 # Bump whenever an enrichment rule changes, so rows from old and new rules
 # can be told apart after a replay.
 ENRICHMENT_VERSION = 6

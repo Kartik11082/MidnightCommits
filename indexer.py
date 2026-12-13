@@ -1,15 +1,34 @@
 """
 Midnight Commits - Kafka Indexer
-Consumes from Kafka and saves to PostgreSQL.
+Consumes enriched events from Kafka and saves them to the PostgreSQL events table.
 """
 
 import os
 import json
 import psycopg2
+from psycopg2.extras import Json
 from kafka import KafkaConsumer
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Columns of the events table filled from each enriched message, by the
+# message's key of the same name. delay_s isn't listed: Postgres computes it.
+COLUMNS = [
+    "id", "event_time", "ingest_time", "event_type", "action",
+    "actor", "is_bot", "repo", "repo_language", "org",
+    "city", "country_code", "latitude", "longitude", "timezone", "location_confidence",
+    "local_hour", "local_weekday", "is_weekend", "is_after_hours", "day_night",
+    "is_panic", "features", "enrichment_version", "source",
+]
+
+# The key includes event_time (see schema.sql), so the conflict target must too.
+# A repeat of an event (overlapping polls, a replay) is skipped.
+INSERT_SQL = f"""
+    INSERT INTO events ({", ".join(COLUMNS)})
+    VALUES ({", ".join(["%s"] * len(COLUMNS))})
+    ON CONFLICT (id, event_time) DO NOTHING
+"""
 
 
 def get_db_connection():
@@ -34,7 +53,7 @@ def main():
         group_id="indexer-group",
     )
 
-    # The commits table is created by schema.sql (loaded by the Postgres container).
+    # The events table is created by schema.sql (loaded by the Postgres container).
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -43,33 +62,11 @@ def main():
             data = msg.value
 
             try:
-                cursor.execute(
-                    """
-                    INSERT INTO commits 
-                    (id, github_user, repo_name, city, latitude, longitude, 
-                     status, message_length, is_panic, committed_at,
-                     event_type, ref_type, description)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (id) DO NOTHING
-                """,
-                    (
-                        data.get("id"),
-                        data.get("user"),
-                        data.get("repo"),
-                        data.get("city"),
-                        data.get("lat"),
-                        data.get("lon"),
-                        data.get("status"),
-                        data.get("message_length", 0),
-                        data.get("is_panic", False),
-                        data.get("timestamp"),
-                        data.get("type", "PushEvent"),
-                        data.get("ref_type"),
-                        data.get("description", ""),
-                    ),
-                )
+                # features is a dict; Json() sends it as a JSONB value
+                values = [Json(data[c]) if c == "features" else data.get(c) for c in COLUMNS]
+                cursor.execute(INSERT_SQL, values)
                 conn.commit()
-                print(f"💾 Indexed: {data.get('user')} from {data.get('city')}")
+                print(f"💾 Indexed: {data.get('event_type')} by {data.get('actor')} ({data.get('city')})")
 
             except Exception as e:
                 print(f"❌ DB Insert Error: {e}")
