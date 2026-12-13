@@ -1,9 +1,12 @@
 # Midnight Commits on AWS
 
 Terraform for the setup described in `ARCHITECTURE_PLAN.md` (AWS deployment).
-This folder so far creates the server half: one EC2 instance running the
-Docker Compose stack, its Elastic IP, a security group that only lets
-CloudFront in, and an IAM role for Session Manager and the secrets.
+- `server.tf`, `iam.tf`, `user_data.sh.tftpl`: one EC2 instance running the
+  Docker Compose stack, its Elastic IP, a security group that only lets
+  CloudFront in, and an IAM role for Session Manager and the secrets.
+- `edge.tf`: a private S3 bucket for the dashboard and one CloudFront
+  distribution (`https://dxxxx.cloudfront.net`) that serves it and forwards
+  `/stats/*` (cached 60 s) and `/ws` to the instance.
 
 ## Once, before the first apply
 
@@ -40,8 +43,26 @@ terraform plan
 terraform apply
 ```
 
-- First start takes a few minutes (packages, image build). Follow it from a
+- The first apply takes 10-15 minutes, mostly CloudFront. It prints
+  `dashboard_url`, `dashboard_bucket` and `distribution_id`.
+- The instance's first start takes a few more minutes (packages, image build). Follow it from a
   shell on the instance: `aws ssm start-session --target <instance_id>`, then
   `sudo tail -f /var/log/cloud-init-output.log`.
 - `terraform destroy` removes everything except the state bucket and the two
   parameters. The database is on the instance's disk and is deleted with it.
+
+## Upload the dashboard
+
+The bucket starts empty, so the URL shows an error until the first upload.
+Run this after the first apply and after every dashboard change:
+
+```bash
+cd dashboard
+npm run build
+aws s3 sync dist/ s3://$(terraform -chdir=../terraform output -raw dashboard_bucket) --delete
+aws cloudfront create-invalidation --paths /index.html \
+  --distribution-id $(terraform -chdir=../terraform output -raw distribution_id)
+```
+
+Only `index.html` needs invalidating: every other file has a content hash in
+its name, so a new build uploads new names.

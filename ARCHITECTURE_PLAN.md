@@ -1,6 +1,6 @@
 # Midnight Commits - Target Architecture Plan
 
-Status: **Stages 1-5 implemented**; Stage 6 (AWS) is not started. `ARCHITECTURE.md` describes the system as it runs today.
+Status: **Stages 1-5 implemented**; Stage 6 (AWS) is written in `terraform/` and `docker-compose.prod.yml` but not yet applied. `ARCHITECTURE.md` describes the system as it runs today.
 
 ## Goals and constraints
 
@@ -298,7 +298,7 @@ Shell access: SSM Session Manager (no SSH, no port 22)
 | Path | Origin | Cache policy | Origin request policy |
 |---|---|---|---|
 | `/*` (default) | S3 | Managed `CachingOptimized` | none |
-| `/stats/*` | EC2 | Custom: 60 s TTL, query string `hours` in the key | Managed `AllViewerExceptHostHeader` |
+| `/stats/*` | EC2 | Custom: 60 s TTL, query strings `hours` and `country` in the key (and forwarded) | none needed |
 | `/ws` | EC2 | Managed `CachingDisabled` | Managed `AllViewerExceptHostHeader` (forwards the WebSocket upgrade headers) |
 
 ### Infrastructure as code: Terraform
@@ -339,20 +339,20 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 
 **Before the first apply:**
 - ~~**Memory:**~~ Measured locally: about 1 GB in total, of which Kafka ~600 MB with a 1 GB heap reserved, enricher ~140 MB, Postgres ~130 MB, the other three under 60 MB each. `docker-compose.prod.yml` caps Kafka's heap at 512 MB, so a t4g.small (2 GB) fits with room for the OS.
-- **ARM images:** t4g is ARM (Graviton). Check that every image has a `linux/arm64` build: `confluentinc/cp-kafka:7.4.0`, `timescale/timescaledb`, `python:3.13-slim`. Otherwise use a t3 instance instead.
+- ~~**ARM images:**~~ Checked: `confluentinc/cp-kafka:7.4.0`, `timescale/timescaledb:2.32.3-pg17`, `python:3.13-slim` and `ghcr.io/astral-sh/uv:0.11.4` all publish `linux/arm64` builds.
 - ~~**Production Compose settings:**~~ Done: `docker-compose.prod.yml` publishes the API on `0.0.0.0:8000` (the security group limits who reaches it), publishes neither Kafka nor Postgres, takes the Postgres password from `.env`, restarts Kafka and Postgres after a reboot, and caps container log files. Needs Compose 2.24 or later for `!reset` / `!override`.
-- **Disk:** about 150,000 events a day at about 1.2 KB each in Postgres is roughly 5 GB a month. Use a 30 GB volume, and add a TimescaleDB retention policy on raw `events` (longer than the aggregate's 30-day refresh window, e.g. 45 days) before the disk fills.
-- **Dashboard API address:** the dashboard defaults to `http://localhost:8000` when `VITE_API_BASE` is unset. Production builds should use the address the page was loaded from, so `api.js` and `live.js` need a small change (relative `/stats/*`, and a `wss://` URL built from `window.location`).
-- **Version pins:** pin the Terraform version and the AWS provider version in `versions.tf`, and commit `.terraform.lock.hcl`. Never commit `*.tfstate` or `.terraform/`.
+- **Disk:** about 150,000 events a day at about 1.2 KB each in Postgres is roughly 5 GB a month. The volume is 30 GB (done). Still open, not blocking the first apply: a TimescaleDB retention policy on raw `events` (longer than the aggregate's 30-day refresh window, e.g. 45 days), needed within about four months.
+- ~~**Dashboard API address:**~~ Done: a production build calls the address the page was loaded from (`window.location.origin`), and `live.js` turns it into `wss://`.
+- ~~**Version pins:**~~ Done: Terraform `>= 1.10` and AWS provider `~> 6.0` in `versions.tf`, `.terraform.lock.hcl` committed, state and `.terraform/` gitignored.
 
 **A domain later** changes only the edge: an ACM certificate in us-east-1, an alias on the distribution and one DNS record. Nothing behind CloudFront changes.
 
 ### Prepare now so the move is painless
 
 1. ~~**Two Kafka listeners:** internal `kafka:9092` for containers, external `127.0.0.1:9092` for host tools.~~ Done (Stage 4).
-2. **No hard-coded URLs in the UI:** the dashboard reads `VITE_API_BASE` (done); production builds still need the same-origin default above.
+2. ~~**No hard-coded URLs in the UI:**~~ Done: `VITE_API_BASE`, and the same-origin default in production builds.
 3. ~~**Every process in a container:** poller, enricher, indexer and API in `docker-compose.yml`; deploy = `git pull` + `docker compose up -d`.~~ Done (Stage 4).
-4. **Secrets out of `.env` in production:** SSM Parameter Store, created with the AWS CLI; the instance writes `.env` from them on first start.
+4. ~~**Secrets out of `.env` in production:**~~ Done in `terraform/`: SSM Parameter Store, created with the AWS CLI; the instance writes `.env` from them on first start.
 5. ~~**One schema source:** a single schema file (finishes issue 1).~~ Done (Stage 5): `schema.sql`.
 
 ## Alternatives considered
