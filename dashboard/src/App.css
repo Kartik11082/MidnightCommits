@@ -1,0 +1,600 @@
+.page {
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4vw, 3rem);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Masthead */
+
+.masthead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+}
+
+.masthead-inner {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 3.75rem;
+}
+
+.wordmark {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.sample-note {
+  margin-right: auto;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.window-switch {
+  display: inline-flex;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+}
+
+.window-switch input {
+  position: absolute;
+  opacity: 0;
+}
+
+.window-switch span {
+  display: block;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
+}
+
+.window-switch label:hover span {
+  color: var(--ink);
+}
+
+.window-switch input:checked + span {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.window-switch input:focus-visible + span {
+  outline: 2px solid var(--water);
+  outline-offset: 2px;
+}
+
+/* Question sections */
+
+.question {
+  padding-block: clamp(4rem, 9vw, 7rem) clamp(3rem, 6vw, 4.5rem);
+  border-bottom: 1px solid var(--rule);
+}
+
+.question h2 {
+  max-width: 22ch;
+  font-size: clamp(1.75rem, 3.2vw, 2.625rem);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.answer {
+  max-width: 42ch;
+  margin-top: 0.85rem;
+  font-size: clamp(1.125rem, 1.8vw, 1.375rem);
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.answer strong {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.visual {
+  margin-top: clamp(2rem, 4vw, 3rem);
+}
+
+.note {
+  max-width: 70ch;
+  margin-top: 1.25rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+/* SVG chart text and rules */
+
+svg text {
+  font-family: var(--font);
+  font-size: 12px;
+  fill: var(--ink-2);
+}
+
+.axis-line {
+  stroke: var(--rule);
+}
+
+/* 1. Live now: the tide curve */
+
+.live {
+  padding-top: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.live-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+}
+
+.live h1 {
+  font-size: clamp(2.5rem, 6vw, 4.75rem);
+  font-weight: 650;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.live-count {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: clamp(1.125rem, 1.8vw, 1.375rem);
+  color: var(--ink-2);
+}
+
+.live-count strong {
+  font-size: 1.6em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.live-dot {
+  align-self: center;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--live);
+  animation: live-pulse 2s ease-out infinite;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(226 105 76 / 0.5); }
+  100% { box-shadow: 0 0 0 0.6rem rgb(226 105 76 / 0); }
+}
+
+.curve-pending {
+  display: grid;
+  place-items: center;
+  border-block: 1px solid var(--rule);
+  color: var(--ink-2);
+}
+
+.tide {
+  display: block;
+  overflow: visible;
+}
+
+.tide-area {
+  fill: var(--water-light);
+}
+
+.tide-line {
+  fill: none;
+  stroke: var(--water);
+  stroke-width: 2;
+}
+
+.tide-tick {
+  stroke: var(--live);
+  stroke-width: 2;
+  animation: tick-fade 4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tick-fade {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.tide-mark circle {
+  fill: var(--paper);
+  stroke: var(--water-deep);
+  stroke-width: 2;
+}
+
+.tide-mark line {
+  stroke: var(--water-deep);
+}
+
+.tide-mark text {
+  font-size: 13px;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+}
+
+.mark-label {
+  font-weight: 650;
+}
+
+/* 2. Night share: one bar split day and night */
+
+.split-bar {
+  display: flex;
+  height: 4.5rem;
+  border-radius: 4px;
+  overflow: hidden;
+  font-weight: 600;
+}
+
+.split-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-inline: 1rem;
+  white-space: nowrap;
+}
+
+.split-bar span {
+  font-weight: 400;
+}
+
+.split-day {
+  background: var(--water-light);
+  color: var(--ink);
+}
+
+.split-night {
+  justify-content: flex-end;
+  background: var(--water-deep);
+  color: var(--paper);
+}
+
+/* 3. Working hours: bars per local hour and a tide table */
+
+.hours-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(12rem, 1fr);
+  gap: clamp(2rem, 5vw, 4rem);
+  align-items: end;
+}
+
+.hour-bars {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 3px;
+  height: 16rem;
+}
+
+.hour-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.hour-stack {
+  display: flex;
+  flex-direction: column;
+  border-radius: 2px 2px 0 0;
+  overflow: hidden;
+}
+
+.hour-day {
+  background: var(--water);
+}
+
+.hour-night {
+  background: var(--water-deep);
+}
+
+.hour-label {
+  height: 1.5rem;
+  padding-top: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.tide-table > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+
+.tide-table dt {
+  font-weight: 600;
+}
+
+.tide-table dd {
+  text-align: right;
+  font-weight: 600;
+}
+
+.tide-table dd span {
+  display: block;
+  font-size: var(--text-small);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.tide-table .legend {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+}
+
+.swatch.day { background: var(--water); }
+.swatch.night { background: var(--water-deep); margin-left: 0.6rem; }
+
+/* 4. Places: plotting sheet and ranking */
+
+.places-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(14rem, 1fr);
+  gap: clamp(2rem, 5vw, 4rem);
+  align-items: center;
+}
+
+.sheet svg {
+  display: block;
+}
+
+.sheet-ground {
+  fill: var(--paper);
+  stroke: var(--rule);
+}
+
+.sheet-night {
+  fill: rgb(22 52 71 / 0.1);
+}
+
+.graticule {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.graticule.equator {
+  stroke: rgb(16 33 43 / 0.3);
+}
+
+.sheet-city {
+  fill: rgb(47 110 142 / 0.65);
+  stroke: var(--paper);
+  stroke-width: 1;
+}
+
+.sheet-label {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 3px;
+}
+
+.ranking li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  row-gap: 0.4rem;
+  padding-block: 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+
+.ranking-name {
+  font-weight: 600;
+}
+
+.ranking-count {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--ink-2);
+}
+
+.ranking-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--water);
+}
+
+/* 5. Fixes: 100-square grids */
+
+.fix-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: clamp(2rem, 6vw, 5rem);
+}
+
+.fix-grid {
+  margin: 0;
+}
+
+.fix-cells {
+  display: grid;
+  grid-template-columns: repeat(10, 1rem);
+  gap: 4px;
+}
+
+.cell {
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: var(--water-light);
+}
+
+.cell.fix {
+  background: var(--water-deep);
+}
+
+.fix-grid figcaption {
+  margin-top: 0.9rem;
+  color: var(--ink-2);
+}
+
+.fix-grid figcaption strong {
+  margin-right: 0.4rem;
+  color: var(--ink);
+}
+
+/* 6 and 7. Ranked rows with a bar track */
+
+.rows li {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr) 6.5rem;
+  align-items: center;
+  gap: 1.25rem;
+  padding-block: 0.65rem;
+  border-top: 1px solid var(--rule);
+}
+
+.rows li:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+.row-track {
+  position: relative;
+  height: 0.6rem;
+}
+
+.row-bar {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--water);
+}
+
+.row-tick {
+  position: absolute;
+  top: -0.3rem;
+  bottom: -0.3rem;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--water-deep);
+}
+
+.row-value {
+  white-space: nowrap;
+  text-align: right;
+  color: var(--ink-2);
+}
+
+.delays {
+  position: relative;
+}
+
+/* The axis sits under the track column of the rows above. */
+.delay-axis {
+  position: relative;
+  height: 1.75rem;
+  margin-left: calc(16rem + 1.25rem);
+  margin-right: calc(6.5rem + 1.25rem);
+  font-size: 0.75rem;
+  color: var(--ink-2);
+}
+
+.delay-axis span {
+  position: absolute;
+  top: 0.5rem;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+/* Footer */
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem 3rem;
+  padding-block: 3rem 4rem;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.footer p {
+  max-width: 62ch;
+}
+
+/* Narrow screens */
+
+@media (max-width: 760px) {
+  .masthead-inner {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 0.6rem;
+  }
+
+  .wordmark {
+    margin-right: auto;
+  }
+
+  .sample-note {
+    order: 1;
+    width: 100%;
+  }
+
+  .hours-layout,
+  .places-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .hour-bars {
+    height: 12rem;
+    gap: 2px;
+  }
+
+  .rows li {
+    grid-template-columns: minmax(0, 1fr) 6.5rem;
+    gap: 0.4rem 1rem;
+  }
+
+  .row-name {
+    grid-column: 1 / -1;
+  }
+
+  .delay-axis {
+    margin-left: 0;
+    margin-right: calc(6.5rem + 1rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .tide-tick {
+    animation: none;
+  }
+}
