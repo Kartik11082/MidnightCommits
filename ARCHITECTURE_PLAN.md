@@ -1,6 +1,6 @@
 # Midnight Commits - Target Architecture Plan
 
-Status: **plan only, partly implemented** (Stage 1 fixes are in commit `5e9ea88`). `ARCHITECTURE.md` describes the system as it runs today.
+Status: **Stages 1-5 implemented**; Stage 6 (AWS) is not started. `ARCHITECTURE.md` describes the system as it runs today.
 
 ## Goals and constraints
 
@@ -17,14 +17,14 @@ Kafka is more than this data volume needs (a few events per second; Postgres alo
 
 | # | Issue | Effect | Status |
 |---|---|---|---|
-| 1 | `schema.sql` and `indexer.py` define different `commits` tables. Docker creates the `schema.sql` one first (integer `id`, no `event_type` / `ref_type` / `description`), so the indexer's `CREATE TABLE IF NOT EXISTS` does nothing. | Every insert fails (`column "event_type" does not exist`); GitHub event IDs also overflow `integer`. No history is stored and `/stats/*` returns empty data. | Fixed (`5e9ea88`). The duplicate `CREATE TABLE` in `indexer.py` remains. |
+| 1 | `schema.sql` and `indexer.py` define different `commits` tables. Docker creates the `schema.sql` one first (integer `id`, no `event_type` / `ref_type` / `description`), so the indexer's `CREATE TABLE IF NOT EXISTS` does nothing. | Every insert fails (`column "event_type" does not exist`); GitHub event IDs also overflow `integer`. No history is stored and `/stats/*` returns empty data. | Fixed (`5e9ea88`); `schema.sql` is now the only schema definition. |
 | 2 | GitHub's public `/events` feed delivers `PushEvent`, `CreateEvent` and `DeleteEvent` about 18 hours late (median), other types about 6 minutes. | `STALE_EVENT_THRESHOLD = 10000` drops almost every event. | Fixed: threshold is 2 days. |
 | 3 | `PushEvent` payloads no longer include `commits` (GitHub change, rollout planned Oct 2025). | Panic tag only fires for deletes; `message_length` is always 0. | Fixed: head commit fetched per push. |
 | 4 | UI charts use hard-coded, randomly incremented data. `App.js` never calls `/stats/*`; `Dashboard.js` is not imported; `socket.io-client` is unused. | Only the globe and release ticker show real data. | Open, frontend (out of scope). |
 | 5 | One `/users/{name}` call per event, no cache; `/events` polled every 5 s. | Can exhaust the 5,000/hour token limit in under 15 minutes. | Fixed: user cache, 60 s `X-Poll-Interval`, ETag. |
 | 6 | Each browser tab creates its own Kafka consumer in `/ws`. | Broker load grows with viewers. | Fixed: `api.py` runs one shared reader for all clients. |
-| 7 | Only `PushEvent`, `CreateEvent` and `DeleteEvent` are kept, and any event without a matched location is dropped before Kafka. | About two-thirds of the feed is never captured; dropped events can't be recovered. | Open (Stage 2). |
-| 8 | Panic keywords match substrings (`fix` matches "prefix", `bug` matches "debug"). | False panic tags. | Open (Stage 3). |
+| 7 | Only `PushEvent`, `CreateEvent` and `DeleteEvent` are kept, and any event without a matched location is dropped before Kafka. | About two-thirds of the feed is never captured; dropped events can't be recovered. | Fixed (Stage 2): every event is captured; location is `null` when unknown. |
+| 8 | Panic keywords match substrings (`fix` matches "prefix", `bug` matches "debug"). | False panic tags. | Fixed (Stage 3): whole-word matching. |
 
 ### Feed facts (sample of 297 events, 2026-12-13)
 
@@ -305,11 +305,11 @@ Caddy is needed because a page served over HTTPS can only open `wss://` connecti
 
 | Stage | Change | Learn |
 |---|---|---|
-| 1. Correctness | ~~Fix schema mismatch; accept late events; cache user locations; fetch commit message for panic tag.~~ Done in `5e9ea88`. Left: remove the duplicate `CREATE TABLE` from `indexer.py`. | Making the existing pipeline honest |
-| 2. Capture everything | `poller.py` publishes every event type unchanged to `github.raw` (`per_page=100`); no lookups in the poller. | Raw topic, decoupling |
-| 3. Tier 1 enricher | `enricher.py` reads `github.raw`, adds the features above within the API budget, publishes to `midnight-commits`; `events` table replaces `commits`. | Feature engineering, rate-limit budgeting, replay by resetting offsets |
-| 4. Simplify infra | Kafka in KRaft mode; two listeners; all processes in Compose; one shared WebSocket consumer. | Kafka listeners, containerized deploys |
-| 5. History | TimescaleDB image, continuous aggregates, `/stats/*` endpoints for the new fields, freshness metric. | Event time, materialized views |
+| 1. Correctness | ~~Fix schema mismatch; accept late events; cache user locations; fetch commit message for panic tag.~~ Done in `5e9ea88`; the duplicate `CREATE TABLE` is gone too. | Making the existing pipeline honest |
+| 2. Capture everything | `poller.py` publishes every event type unchanged to `github.raw` (`per_page=100`); no lookups in the poller. Done. | Raw topic, decoupling |
+| 3. Tier 1 enricher | `enricher.py` reads `github.raw`, adds the features above within the API budget, publishes to `midnight-commits`; `events` table replaces `commits`. Done. | Feature engineering, rate-limit budgeting, replay by resetting offsets |
+| 4. Simplify infra | Kafka in KRaft mode; two listeners; all processes in Compose; one shared WebSocket consumer. Done. | Kafka listeners, containerized deploys |
+| 5. History | TimescaleDB image, continuous aggregates, `/stats/*` endpoints for the new fields, freshness metric. Done: PostgreSQL 17 + TimescaleDB 2.32, `activity_hourly` aggregate, `/stats/timeline`, `/stats/types`, `/stats/freshness`. | Event time, materialized views |
 | 6. AWS | EC2 + Caddy + SSM (S3/CloudFront once there is a frontend). | Deployment, security groups, IAM |
 
 ## Open questions

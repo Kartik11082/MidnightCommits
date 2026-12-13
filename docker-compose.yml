@@ -45,8 +45,10 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
+  # PostgreSQL 17 with the TimescaleDB extension. The service keeps the name
+  # "postgres", so DB_HOST doesn't change.
   postgres:
-    image: postgres:15
+    image: timescale/timescaledb:2.32.3-pg17
     ports:
       - "5432:5432"
     environment:
@@ -54,7 +56,7 @@ services:
       POSTGRES_PASSWORD: password123
       POSTGRES_DB: midnight_db
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - timescale_data:/var/lib/postgresql/data
       - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql
 
   # The pipeline: one image (Dockerfile), one script per container.
@@ -78,4 +80,8 @@ services:
       - "127.0.0.1:8000:8000"
 
 volumes:
+  timescale_data:
+  # The old PostgreSQL 15 data, no longer mounted. Kept as a backup of the
+  # events before the move to TimescaleDB; delete it with
+  # `docker volume rm midnightcommits_postgres_data` once it isn't needed.
   postgres_data:
