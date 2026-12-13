@@ -7,6 +7,7 @@ enriched events. This version adds only the fields that need no lookups.
 import datetime
 import json
 import os
+import re
 
 from dotenv import load_dotenv
 from kafka import KafkaConsumer, KafkaProducer
@@ -19,20 +20,138 @@ RAW_TOPIC = "github.raw"
 ENRICHED_TOPIC = "github.enriched"
 # Bump whenever an enrichment rule changes, so rows from old and new rules
 # can be told apart after a replay.
-ENRICHMENT_VERSION = 1
+ENRICHMENT_VERSION = 2
 
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+
+SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")  # v1.2.3 or 1.2.3, suffixes ignored
+BUG_LABEL = re.compile(r"\bbug\b", re.IGNORECASE)  # "bug", "type: bug", not "debug"
 
 
 def to_iso(dt):
     return dt.isoformat().replace("+00:00", "Z")
 
 
+def parse_time(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+# --- Per-type feature rules: each takes the event payload, returns a dict ---
+
+
+def branch_features(branch):
+    """Branch name and its prefix: the text before the first "/" (hotfix, feature, dependabot...)."""
+    return {
+        "branch": branch,
+        "branch_prefix": branch.split("/", 1)[0] if "/" in branch else None,
+    }
+
+
+def push_features(payload):
+    ref = payload.get("ref") or ""
+    if not ref.startswith("refs/heads/"):
+        return {}  # e.g. a push to a tag
+    branch = ref.removeprefix("refs/heads/")
+    features = branch_features(branch)
+    # Best guess until the repo lookup gives each repo's real default branch
+    features["pushed_to_default_branch"] = branch in ("main", "master")
+    return features
+
+
+def create_delete_features(payload):
+    """What was created or deleted: a branch, a tag, or a whole repository."""
+    features = {"ref_type": payload.get("ref_type")}
+    if payload.get("ref_type") == "branch" and payload.get("ref"):
+        features.update(branch_features(payload["ref"]))
+    if payload.get("master_branch"):  # CreateEvent only
+        features["default_branch"] = payload["master_branch"]
+    return features
+
+
+def pull_request_features(payload):
+    # GitHub trims the pull_request object here to ids, so only these are available
+    return {
+        "pr_number": payload.get("number"),
+        "pr_merged": payload.get("action") == "merged",
+    }
+
+
+def review_features(payload):
+    return {
+        "pr_number": payload["pull_request"].get("number"),
+        "review_state": payload["review"].get("state"),  # approved, changes_requested, commented
+    }
+
+
+def review_comment_features(payload):
+    return {"pr_number": payload["pull_request"].get("number")}
+
+
+def issue_features(payload):
+    """IssuesEvent and IssueCommentEvent both carry the full issue."""
+    issue = payload["issue"]
+    labels = [label["name"] for label in issue.get("labels", [])]
+    features = {
+        "issue_number": issue.get("number"),
+        "issue_state": issue.get("state"),
+        "issue_labels": labels,
+        "is_bug_label": any(BUG_LABEL.search(name) for name in labels),
+        "comment_count": issue.get("comments"),
+        "reaction_count": (issue.get("reactions") or {}).get("total_count"),
+        # Pull requests are issues too: comments on a PR arrive as IssueCommentEvent
+        "on_pull_request": "pull_request" in issue,
+    }
+    if issue.get("closed_at"):
+        open_time = parse_time(issue["closed_at"]) - parse_time(issue["created_at"])
+        features["time_open_h"] = round(open_time.total_seconds() / 3600, 2)
+    return features
+
+
+def release_features(payload):
+    release = payload["release"]
+    tag = release.get("tag_name") or ""
+    match = SEMVER.match(tag)
+    major, minor, patch = (int(part) for part in match.groups()) if match else (None, None, None)
+    return {
+        "release_tag": tag,
+        "semver_major": major,
+        "semver_minor": minor,
+        "semver_patch": patch,
+        "is_prerelease": release.get("prerelease"),
+        "is_draft": release.get("draft"),
+        "asset_count": len(release.get("assets") or []),
+    }
+
+
+FEATURE_RULES = {
+    "PushEvent": push_features,
+    "CreateEvent": create_delete_features,
+    "DeleteEvent": create_delete_features,
+    "PullRequestEvent": pull_request_features,
+    "PullRequestReviewEvent": review_features,
+    "PullRequestReviewCommentEvent": review_comment_features,
+    "IssuesEvent": issue_features,
+    "IssueCommentEvent": issue_features,
+    "ReleaseEvent": release_features,
+}
+
+
+def type_features(event):
+    """Run the feature rule for this event type. Types without a rule get {}."""
+    rule = FEATURE_RULES.get(event["type"])
+    if rule is None:
+        return {}
+    try:
+        return rule(event["payload"])
+    except Exception as e:
+        # One odd payload shouldn't stop the pipeline: keep the event, skip its features
+        print(f"⚠️ Feature rule failed for event {event['id']} ({event['type']}): {e}")
+        return {}
+
+
 def enrich(event, ingest_time):
     """Turn one raw GitHub event into an enriched event (a flat dict)."""
-    event_time = datetime.datetime.fromisoformat(
-        event["created_at"].replace("Z", "+00:00")
-    )
+    event_time = parse_time(event["created_at"])
     actor = event["actor"]["login"]
     org = event.get("org")
 
@@ -47,7 +166,7 @@ def enrich(event, ingest_time):
         "is_bot": actor.endswith("[bot]"),
         "repo": event["repo"]["name"],
         "org": org["login"] if org else None,
-        "features": {},
+        "features": type_features(event),
         "enrichment_version": ENRICHMENT_VERSION,
         "source": "api",
     }
