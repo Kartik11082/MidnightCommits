@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 
-// Where api.py runs. Set VITE_API_BASE in dashboard/.env.local to change it.
-export const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000';
+// Where api.py runs. In development (npm run dev) that's localhost:8000. A
+// production build calls the address the page was loaded from: on AWS,
+// CloudFront serves the page and forwards /stats/* and /ws to the API.
+// Set VITE_API_BASE in dashboard/.env.local to override either.
+export const API_BASE =
+  import.meta.env.VITE_API_BASE ??
+  (import.meta.env.DEV ? 'http://localhost:8000' : window.location.origin);
 
 // The aggregates refresh every 15 minutes (schema.sql), so once a minute is
 // plenty; faster polling would only re-read the same numbers.

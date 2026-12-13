@@ -13,7 +13,7 @@ npm run dev        # http://localhost:5173
 ```
 
 - `http://localhost:5173/?sample` shows the page with made-up data (`src/sampleData.js`), without the pipeline.
-- The API address defaults to `http://localhost:8000`. To change it, set `VITE_API_BASE` in `dashboard/.env.local`.
+- The API address is `http://localhost:8000` under `npm run dev`. A production build (`npm run build`) calls the address the page is served from, as on AWS where CloudFront forwards `/stats/*` and `/ws` to the API. To override either, set `VITE_API_BASE` in `dashboard/.env.local`.
 
 ## Layout
 

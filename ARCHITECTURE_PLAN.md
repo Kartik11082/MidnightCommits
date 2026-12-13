@@ -320,7 +320,7 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 
 | Resource | Notes |
 |---|---|
-| `aws_instance` (t4g.small, Amazon Linux 2023, gp3 root volume) | `lifecycle { ignore_changes = [ami, user_data] }`, so a newer AMI or an edited script doesn't replace the instance and wipe the Kafka log and database on its disk. See the memory check below before settling the size |
+| `aws_instance` (t4g.small, Amazon Linux 2023, 30 GB gp3 root volume) | `lifecycle { ignore_changes = [ami, user_data] }`, so a newer AMI or an edited script doesn't replace the instance and wipe the Kafka log and database on its disk. See the memory check below before settling the size |
 | `aws_eip` | Fixed public IP. Its public DNS name (`ec2-….compute.amazonaws.com`) is CloudFront's origin address; CloudFront needs a DNS name, not an IP |
 | `aws_security_group` | Inbound: port 8000 from the CloudFront prefix list only (looked up with `data "aws_ec2_managed_prefix_list"`). No port 22. Outbound: all, so the poller and enricher can reach GitHub. The prefix list counts as about 55 of a security group's 60 rules, so keep other inbound rules out of this group |
 | `aws_iam_role` + `aws_iam_instance_profile` | `AmazonSSMManagedInstanceCore` (Session Manager), plus read access to `/midnight-commits/*` parameters only |
@@ -335,12 +335,13 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 
 **State:** Terraform's record of what it created lives in an S3 bucket with versioning, not on a laptop. It uses S3's native state locking (`use_lockfile = true`, Terraform 1.10 or later), so no DynamoDB table is needed. That bucket is the one thing created by hand, once, before the first `terraform init`.
 
-**Rough cost** (us-east-1, on-demand, from memory; check current pricing): EC2 t4g.small ~$12/month (t4g.medium ~$24), public IPv4 address ~$3.60, 20 GB gp3 ~$1.60. CloudFront, S3 and Parameter Store cost close to nothing at portfolio traffic. About $17/month in total, or about $29 on a t4g.medium.
+**Rough cost** (us-east-1, on-demand, from memory; check current pricing): EC2 t4g.small ~$12/month (t4g.medium ~$24), public IPv4 address ~$3.60, 30 GB gp3 ~$2.40. CloudFront, S3 and Parameter Store cost close to nothing at portfolio traffic. About $18/month in total.
 
 **Before the first apply:**
-- **Memory:** a t4g.small has 2 GB for Kafka (a JVM), TimescaleDB and four Python processes. Measure the stack locally with `docker stats`. If it is near 2 GB, cap Kafka's heap with `KAFKA_HEAP_OPTS` or use a t4g.medium.
+- ~~**Memory:**~~ Measured locally: about 1 GB in total, of which Kafka ~600 MB with a 1 GB heap reserved, enricher ~140 MB, Postgres ~130 MB, the other three under 60 MB each. `docker-compose.prod.yml` caps Kafka's heap at 512 MB, so a t4g.small (2 GB) fits with room for the OS.
 - **ARM images:** t4g is ARM (Graviton). Check that every image has a `linux/arm64` build: `confluentinc/cp-kafka:7.4.0`, `timescale/timescaledb`, `python:3.13-slim`. Otherwise use a t3 instance instead.
-- **Production Compose settings** in a `docker-compose.prod.yml` override, so local runs stay unchanged: publish the API on `0.0.0.0:8000` (the security group, not the bind address, limits who reaches it), and publish Postgres only on `127.0.0.1`, as Kafka already is.
+- ~~**Production Compose settings:**~~ Done: `docker-compose.prod.yml` publishes the API on `0.0.0.0:8000` (the security group limits who reaches it), publishes neither Kafka nor Postgres, takes the Postgres password from `.env`, restarts Kafka and Postgres after a reboot, and caps container log files. Needs Compose 2.24 or later for `!reset` / `!override`.
+- **Disk:** about 150,000 events a day at about 1.2 KB each in Postgres is roughly 5 GB a month. Use a 30 GB volume, and add a TimescaleDB retention policy on raw `events` (longer than the aggregate's 30-day refresh window, e.g. 45 days) before the disk fills.
 - **Dashboard API address:** the dashboard defaults to `http://localhost:8000` when `VITE_API_BASE` is unset. Production builds should use the address the page was loaded from, so `api.js` and `live.js` need a small change (relative `/stats/*`, and a `wss://` URL built from `window.location`).
 - **Version pins:** pin the Terraform version and the AWS provider version in `versions.tf`, and commit `.terraform.lock.hcl`. Never commit `*.tfstate` or `.terraform/`.
 
