@@ -2,7 +2,7 @@
 Midnight Commits - Enricher
 Reads raw GitHub events from Kafka, adds features, and publishes the
 enriched events. Features come from the event itself and from cached
-GitHub API lookups (the actor's profile, a push's head commit).
+GitHub API lookups (the actor's profile, a push's head commit, the repo).
 """
 
 import datetime
@@ -25,7 +25,7 @@ RAW_TOPIC = "github.raw"
 ENRICHED_TOPIC = "github.enriched"
 # Bump whenever an enrichment rule changes, so rows from old and new rules
 # can be told apart after a replay.
-ENRICHMENT_VERSION = 4
+ENRICHMENT_VERSION = 5
 
 BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
@@ -120,10 +120,25 @@ def get_commit(repo, sha):
     }
 
 
+@functools.lru_cache(maxsize=CACHE_SIZE)
+def get_repo(repo):
+    """The parts of a repository the enricher uses, or None if it's private
+    or gone. Cached per repo."""
+    data = github_get(f"/repos/{repo}")
+    if data is None:
+        return None
+    return {
+        "language": data.get("language"),
+        "topics": data.get("topics") or [],
+        "stars": data.get("stargazers_count"),
+        "default_branch": data.get("default_branch"),
+    }
+
+
 def fetch_lookups(event):
     """Make the API calls this event needs. Bots are never looked up.
     A failed call is logged and its fields stay None."""
-    lookups = {"user": None, "commit": None}
+    lookups = {"user": None, "commit": None, "repo": None}
     login = event["actor"]["login"]
     if login.endswith("[bot]"):
         return lookups
@@ -137,6 +152,10 @@ def fetch_lookups(event):
             lookups["commit"] = get_commit(event["repo"]["name"], head)
         except requests.RequestException as e:
             print(f"⚠️ Commit lookup failed for {head[:7]}: {e}")
+    try:
+        lookups["repo"] = get_repo(event["repo"]["name"])
+    except requests.RequestException as e:
+        print(f"⚠️ Repo lookup failed for {event['repo']['name']}: {e}")
     return lookups
 
 
@@ -165,7 +184,7 @@ def push_features(payload):
         return {}  # e.g. a push to a tag
     branch = ref.removeprefix("refs/heads/")
     features = branch_features(branch)
-    # Best guess until the repo lookup gives each repo's real default branch
+    # A guess; enrich() replaces it with the real answer when the repo was looked up
     features["pushed_to_default_branch"] = branch in ("main", "master")
     return features
 
@@ -359,6 +378,13 @@ def enrich(event, ingest_time, lookups):
         features.update(user_features(user, event_time))
     if lookups["commit"]:
         features.update(commit_features(lookups["commit"]))
+    repo = lookups["repo"]
+    if repo:
+        features["repo_topics"] = repo["topics"]
+        features["repo_stars"] = repo["stars"]
+        features["default_branch"] = repo["default_branch"]
+        if "pushed_to_default_branch" in features:
+            features["pushed_to_default_branch"] = features["branch"] == repo["default_branch"]
 
     return {
         "id": int(event["id"]),
@@ -371,6 +397,7 @@ def enrich(event, ingest_time, lookups):
         # The profile's type confirms bots without the [bot] suffix
         "is_bot": actor.endswith("[bot]") or bool(user and user["type"] == "Bot"),
         "repo": event["repo"]["name"],
+        "repo_language": repo["language"] if repo else None,
         "org": org["login"] if org else None,
         **location,
         **local_time_features(event_time, location),
