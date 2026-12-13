@@ -1,7 +1,7 @@
 -- Midnight Commits Database Schema
 
 CREATE TABLE IF NOT EXISTS commits (
-    id SERIAL PRIMARY KEY,
+    id BIGINT PRIMARY KEY,  -- GitHub event id (too large for INT)
     github_user VARCHAR(255) NOT NULL,
     repo_name VARCHAR(255),
     language VARCHAR(100),
@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS commits (
     status VARCHAR(50),  -- 'DAY' or 'NIGHT'
     message_length INT,
     is_panic BOOLEAN DEFAULT FALSE,
-    committed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    committed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    event_type VARCHAR(50),  -- PushEvent, CreateEvent, DeleteEvent
+    ref_type VARCHAR(50),    -- branch, tag, repository
+    description TEXT
 );
 
 -- Indices for fast queries

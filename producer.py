@@ -25,7 +25,9 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 HEADERS = {"Authorization": f"token {GITHUB_TOKEN}"}
 
 # Constants
-STALE_EVENT_THRESHOLD = 10000  # seconds
+# GitHub's public feed delivers push/create/delete events ~12-50 hours late,
+# so accept anything up to 2 days old.
+STALE_EVENT_THRESHOLD = 2 * 24 * 60 * 60  # seconds
 
 # --- SETUP ---
 producer = KafkaProducer(
@@ -38,7 +40,8 @@ geolocator = Nominatim(
     user_agent="MidnightCommits/1.0 (contact@example.com)", timeout=10
 )
 
-# Cache to avoid repeated geocoding (reduces API calls)
+# GitHub username -> profile location string (None if the profile has none).
+# Saves one /users API call for every repeat user.
 location_cache = {}
 
 
@@ -220,34 +223,80 @@ def get_day_night_status(lat, lon, event_time_utc):
 
 
 def get_user_location(username):
-    """Fetch user's location from GitHub profile."""
+    """Fetch user's location from GitHub profile, cached per user."""
+    if username in location_cache:
+        return location_cache[username]
+
     try:
         resp = requests.get(f"https://api.github.com/users/{username}", headers=HEADERS)
-        result = resp.json().get("location")
-        if resp.status_code == 200 and result:
-            return result
-        else:
-            print(f"⏭️ Skipping unknown location: {username}")
-            return None
-    except:
+    except requests.RequestException:
         print(f"❌ Failed to fetch location for {username}")
         return None
+
+    if resp.status_code != 200:
+        # Not cached, so the user is retried next time (e.g. after a rate-limit error)
+        print(f"❌ Failed to fetch location for {username} (HTTP {resp.status_code})")
+        return None
+
+    result = resp.json().get("location")
+    location_cache[username] = result  # cache "no location" too: it's the common case
+    if not result:
+        print(f"⏭️ Skipping unknown location: {username}")
+    return result
+
+
+def get_commit_message(repo_name, sha):
+    """Fetch a commit's message. PushEvent payloads no longer include commits,
+    only the head commit's SHA, so this costs one API call per push."""
+    try:
+        resp = requests.get(
+            f"https://api.github.com/repos/{repo_name}/commits/{sha}", headers=HEADERS
+        )
+    except requests.RequestException:
+        print(f"❌ Failed to fetch commit {sha[:7]} in {repo_name}")
+        return ""
+
+    if resp.status_code != 200:
+        print(f"❌ Failed to fetch commit {sha[:7]} in {repo_name} (HTTP {resp.status_code})")
+        return ""
+
+    return resp.json()["commit"]["message"]
 
 
 def main():
     print(f"🚀 Producer starting... pushing to topic: {TOPIC_NAME}")
 
+    # GitHub's events API is built for polling: send back the last ETag and a
+    # "304 Not Modified" reply doesn't count against the rate limit.
+    # X-Poll-Interval tells us how many seconds to wait between polls.
+    etag = None
+    poll_interval = 60
+
     while True:
         try:
             # 1. Fetch Events
-            resp = requests.get("https://api.github.com/events", headers=HEADERS)
+            request_headers = dict(HEADERS)
+            if etag:
+                request_headers["If-None-Match"] = etag
+            resp = requests.get(
+                "https://api.github.com/events", headers=request_headers
+            )
+            poll_interval = int(resp.headers.get("X-Poll-Interval", poll_interval))
+            remaining = resp.headers.get("X-RateLimit-Remaining")
+
+            if resp.status_code == 304:
+                print(f"📭 No new events (rate limit left: {remaining})")
+                time.sleep(poll_interval)
+                continue
+
+            etag = resp.headers.get("ETag")
             events = resp.json()
-            print(f"📡 Fetched {len(events)} events")
+            print(f"📡 Fetched {len(events)} events (rate limit left: {remaining})")
             print("Event keys: ", events[0].keys())
 
             for event in events:
                 if event["type"] in ["PushEvent", "CreateEvent", "DeleteEvent"]:
-                    # Freshness filter: drop events older than 5 minutes
+                    # Freshness filter: drop events older than STALE_EVENT_THRESHOLD
                     created_at = datetime.datetime.strptime(
                         event["created_at"], "%Y-%m-%dT%H:%M:%SZ"
                     )
@@ -278,8 +327,12 @@ def main():
                             ref_type = "branch"
 
                             if event_type == "PushEvent":
-                                commits = event["payload"].get("commits", [])
-                                description = commits[0]["message"] if commits else ""
+                                head_sha = event["payload"].get("head")
+                                description = (
+                                    get_commit_message(repo_name, head_sha)
+                                    if head_sha
+                                    else ""
+                                )
                                 message_length = len(description)
                                 is_panic = any(
                                     word in description.lower()
@@ -327,12 +380,12 @@ def main():
                             )
 
             producer.flush()
-            print("💤 Sleeping 5s before next fetch...")
-            time.sleep(5)
+            print(f"💤 Sleeping {poll_interval}s before next fetch...")
+            time.sleep(poll_interval)
 
         except Exception as e:
             print(f"❌ Error: {e}")
-            time.sleep(5)
+            time.sleep(poll_interval)
 
 
 if __name__ == "__main__":
