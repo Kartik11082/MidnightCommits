@@ -17,7 +17,7 @@ GitHub /events -> poller.py -> "github.raw" -> enricher.py -> "midnight-commits"
 - `enricher.py` adds features from the event itself and from cached `/users`, `/repos/{repo}/commits/{sha}` and `/repos/{repo}` lookups, skipping lower-priority lookups as the rate limit runs low.
 - `location.py` matches the profile location to a city or country (geonamescache, offline); local time comes from its timezone and DAY or NIGHT from the sun's elevation there (`astral`).
 - A push is tagged "panic" if its head commit message has a whole-word panic word (fix, bug, hotfix, urgent, revert...), is a revert, or went to a `hotfix/` branch.
-- `backend.py` and the React UI still expect the old message shape and `commits` table; they will be rebuilt on the new `events` table.
+- `backend.py` and the React UI still expect the old message shape and the removed `commits` table, so they don't work until they are rebuilt on the `events` table.
 - `backend.py` streams Kafka messages to the browser over WebSocket and serves `/stats/leaderboard`, `/stats/panic`, `/stats/hourly` and `/stats/total` from PostgreSQL.
 
 ## Layout
@@ -27,7 +27,7 @@ enricher.py            "github.raw" -> features -> Kafka "midnight-commits"
 location.py            profile location -> city/country, local time, day/night
 indexer.py             "midnight-commits" -> PostgreSQL events table
 backend.py             FastAPI: /ws stream and /stats REST endpoints (port 8000)
-schema.sql             events table (and the old commits table) and indexes (loaded by the Postgres container)
+schema.sql             events table and indexes (loaded by the Postgres container)
 docker-compose.yml     Zookeeper, Kafka (9092), PostgreSQL (5432)
 midnight-commit-ui/    React app: globe with sun position, charts, release ticker
 Expirements/           early data-collection script and a sample CSV
