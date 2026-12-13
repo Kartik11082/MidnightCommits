@@ -141,6 +141,25 @@ def leaderboard(hours: Hours = 24):
     """, {"hours": hours})
 
 
+@app.get("/stats/places")
+def places(hours: Hours = 24):
+    """Events per place, with coordinates for the map. A place is a city, or
+    a country when only the country was matched (city is null then). Reads
+    raw events: the aggregate doesn't keep coordinates. The geocoder gives
+    each place one fixed point, so grouping by the coordinates doesn't split
+    a place. Top 500 places, which keeps the 7-day answer small."""
+    return query("""
+        SELECT city, country_code, latitude AS lat, longitude AS lon,
+               COUNT(*)::int AS count
+        FROM events
+        WHERE event_time >= now() - make_interval(hours => %(hours)s)
+          AND latitude IS NOT NULL
+        GROUP BY city, country_code, latitude, longitude
+        ORDER BY count DESC
+        LIMIT 500
+    """, {"hours": hours})
+
+
 @app.get("/stats/panic")
 def panic(hours: Hours = 24):
     """Panic vs normal pushes by people (not bots), with the average length

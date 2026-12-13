@@ -36,6 +36,10 @@ export function Lateness({ status, freshness }) {
         )
       }
       note="Bar: median delay between an event happening and the pipeline receiving it. Tick: 9 in 10 events arrive by then. This is why pushes never appear among the live marks at the top: by the time one reaches us it is hours old."
+      method={{
+        text: 'Every event carries two timestamps: when it happened on GitHub and when it reached our Kafka topic. The gap is its delay. Medians and 90th percentiles are computed over the raw events, because percentiles can’t be added up from hourly totals.',
+        source: 'delay_s = ingest_time − event_time → percentile_cont(0.5 / 0.9) over events, by event_type',
+      }}
     >
       <div className="delays">
         <ol className="rows">

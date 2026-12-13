@@ -28,12 +28,13 @@ export function useStats(hours) {
 
     async function load() {
       try {
-        const [localHours, types, leaderboard, timeline, freshness] = await Promise.all([
+        const [localHours, types, leaderboard, timeline, freshness, places] = await Promise.all([
           getJson('/stats/local-hours', hours),
           getJson('/stats/types', hours),
           getJson('/stats/leaderboard', hours),
           getJson('/stats/timeline', hours),
           getJson('/stats/freshness', hours),
+          getJson('/stats/places', hours),
         ]);
         if (cancelled) return;
         setState({
@@ -45,6 +46,7 @@ export function useStats(hours) {
             leaderboard,
             fixesByDaylight: fixesByDaylight(timeline),
             freshness,
+            places: places.map(toMapPlace),
           },
         });
       } catch (error) {
@@ -72,6 +74,20 @@ function allHours(rows) {
   if (rows.length === 0) return [];
   const byHour = new Map(rows.map((r) => [r.hour, r]));
   return Array.from({ length: 24 }, (_, hour) => byHour.get(hour) ?? { hour, count: 0, night: 0 });
+}
+
+// The map's shape for a place: a name (the country code when no city was
+// matched), a point, a count, and whether the match was a city or only a
+// country. A country-only match sits on the country's biggest city
+// (location.py), so the globe draws it differently.
+function toMapPlace(row) {
+  return {
+    city: row.city ?? row.country_code,
+    lat: row.lat,
+    lon: row.lon,
+    count: row.count,
+    level: row.city ? 'city' : 'country',
+  };
 }
 
 // Pushes and fixes ("panic" pushes in the API) by day and night, from the

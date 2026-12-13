@@ -1,18 +1,25 @@
-/* Tide Table tokens. Coral (--live) means "live now" and nothing else. */
+/* Dark dashboard tokens. The names are kept from the first (light) design so
+   the charts didn't need touching: --paper is the page behind the panels,
+   --water the main data colour, --water-deep night. Coral (--live) means
+   "live now" and nothing else. */
 :root {
-  --paper: #f4f7f8;
-  --ink: #10212b;
-  --ink-2: #4a5d68;            /* secondary text, tinted from the ink */
-  --water: #2f6e8e;            /* curves, bars, daytime */
-  --water-deep: #163447;       /* night */
-  --water-light: #cfe0e8;      /* fills under curves, empty cells */
-  --rule: rgb(16 33 43 / 0.14);
-  --live: #e2694c;
+  --paper: #0b0f14;            /* page background */
+  --panel: #121820;            /* panel background */
+  --ink: #e6edf3;
+  --ink-2: #8b98a5;            /* secondary text */
+  --water: #4c9be8;            /* curves, bars, daytime */
+  --water-deep: #8b7cf6;       /* night; also highlights (fixes, p90 ticks) */
+  --water-light: #1c2f44;      /* fills under curves, empty cells */
+  --rule: rgb(230 237 243 / 0.1);
+  --live: #f0734f;
+  --globe-ocean: #0d131a;
+  --globe-land: #2b3a4b;
 
+  --radius: 6px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --text-small: 0.8125rem;
 
-  color-scheme: light;
+  color-scheme: dark;
   font-family: var(--font);
   line-height: 1.55;
   color: var(--ink);
@@ -20,7 +27,7 @@
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   caret-color: var(--water);
-  scrollbar-color: #9db5c1 var(--paper);
+  scrollbar-color: #2b3644 var(--paper);
 }
 
 *,

@@ -9,54 +9,51 @@ related_targets: []
 
 ## Scope and mode
 
-- Target: the new Vite app in `dashboard/` (single page). `midnight-commit-ui/` stays untouched until the new app replaces it.
-- Mode: Persuade-leaning Operate. A portfolio visitor must understand and remember a finding; the page is still a data dashboard, so every visual must be readable at a glance.
+- Target: the Vite app in `dashboard/` (single page). `midnight-commit-ui/` stays untouched until the new app replaces it.
+- Mode: Operate-leaning Persuade. It is a data dashboard first: every panel must be readable at a glance. A portfolio visitor should still leave remembering one finding and understanding how the pipeline produced it.
 
 ## Structure
 
-One scrolling column. Each section = a plain-language question (heading), one answer sentence with the key number, one visual. A single 24h / 7d switch at the top sets `?hours=` for every section.
+A header with the 24h / 7d switch, then a board of panels. The globe hero is full width; smaller panels pair up two to a row on wide screens and stack below 1000px. Each panel: the question as a small title, one answer sentence with the key number, one visual, a note on what the data covers, and "How it's computed".
 
-| # | Question | Answer line (example shape) | Visual | Source |
+| Order | Question | Answer line (example shape) | Visual | Source |
 |---|---|---|---|---|
-| 1 | Who's coding right now? | "N events in the last minute" | The 24-hour tide curve (activity by local hour); live events land as ticks at their local hour | `/ws`, `/stats/local-hours` |
-| 2 | Does the world code after dark? | "X% of located activity happened at night" | One bar split day / night | `/stats/types` (night / located) |
-| 3 | What time do developers actually work? | "Busiest at HH:00 local" | Tide table: high and low water by local hour, night portion as deeper water | `/stats/local-hours` |
-| 4 | Where is it happening? | "Most active: City" | Small flat day/night world map beside the top 5 cities table | `/stats/leaderboard`, `/ws` |
-| 5 | How often is a push a fix? | "1 in N pushes fixes something" | Small-multiple unit squares, day vs night | `/stats/panic`, `/stats/timeline` (panic / events by day_night) |
-| 6 | What are people doing? | "Mostly pushing code" | One bar split by event type, plain-language names | `/stats/types` |
-| 7 | How late does GitHub tell us? | "Pushes arrive ~Nh late, the fastest events in ~5 min" | Dot plot, median and p90 delay per type | `/stats/freshness` |
-
-Question 1 is the hero and first viewport.
+| Hero | Who's coding right now? | "N new events in the last minute" | Rotating orthographic globe: land, the night half shaded, a dot per place (area by count; hollow ring for country-only matches), coral pulses for live events. Beside it: window totals, located share, places, busiest city, latest-events feed | `/stats/places`, `/stats/types`, `/stats/leaderboard`, `/ws` |
+| 1 | What time do developers actually work? | "Busiest at HH:00 local, quietest at HH:00" | 24 bars by local hour split day / night, live events as coral marks on their hour's bar, high / low / after-18:00 table | `/stats/local-hours`, `/ws` |
+| 2 | Does the world code after dark? | "X% of activity happened after sunset" | One bar split day / night | `/stats/types` |
+| 3 | How often is a push a fix? | "About 1 in N pushes fixes something" | Two 100-square grids, day vs night | `/stats/timeline` |
+| 4 | Which cities are busiest? | "Most active: City, then A and B" | Top 5 ranking with bars | `/stats/leaderboard` |
+| 5 | What are people doing? | "Mostly pushed code: X%" | Ranked rows by event type, plain names | `/stats/types` |
+| 6 | How late does GitHub tell us? | "Pushes reach us about Nh after they happen" | Median bar and p90 tick per type on a 0-24 h axis | `/stats/freshness` |
 
 ## States and ranges
 
-- Loading: each section shows its question immediately; the answer fills in.
+- Loading: each panel shows its question immediately; the answer fills in. The globe draws land and night before the places arrive.
 - Empty window (pipeline just started): say how much data exists rather than drawing empty charts.
-- API or socket down: the page still renders past data; the live section says the stream is offline.
-- Located share is often well below half of events; answers 1-4 say "of located events" where it applies.
+- API or socket down: the page still renders past data; the hero says the stream is offline.
+- Located share is often well below half of events; answers about place or time of day say they cover located events.
+- `/stats/places` returns at most 500 places; a full answer shows as "500+".
 
 ## Constraints
 
-- Live map plots by `event_time` and only recent events, so late pushes never appear as live.
-- Read the new `/ws` shape directly (`event_type`, `latitude`, `longitude`, `features.*`). Plain `WebSocket`, not socket.io.
+- Live pulses and marks use only events that reached the pipeline within 15 minutes of happening, so late pushes never appear as live.
+- Repeated stream events (same id) are skipped before counting.
+- Read the `/ws` shape directly (`event_type`, `latitude`, `longitude`, `local_hour`, `timezone`, `delay_s`). Plain `WebSocket`, not socket.io.
 - Poll `/stats/*` about once a minute; live counters come from `/ws`.
-- No internal jargon on screen (panic, PushEvent, located, ingest).
-
-## Open decisions
-
-- Typeface (a workhorse UI face with tabular figures), chosen at build time.
-- Exact night-water shade and curve smoothing, tuned against real data.
+- No internal jargon in answers and visuals (panic, PushEvent, located, ingest). Internal names appear only in the "How it's computed" data path, and must match the code.
+- The globe animates on a canvas outside React state. With `prefers-reduced-motion` it stands still over the busiest place.
 
 ## Direction contract
 
-THESIS: Coding is a tide that rises and falls over the 24 local hours. Every answer is read off a smooth daily curve or a tide table with high and low water marked. Refuses the category default: a glowing globe ringed by KPI cards.
+THESIS: Coding follows the sun. The globe shows where it is happening and which half of the world is in the dark right now; the panels below answer when, how often and how late, each with the method beside the number.
 
-OWN-WORLD: A harbour tide table. Cool pale ground #F4F7F8, sea-ink text #10212B, water blue #2F6E8E for curves and filled areas, a deeper water shade for night hours, and one coral #E2694C reserved only for "live now". Hairline rules, tabular figures, small tick-mark annotations at highs and lows. No cards, shadows or glow.
+OWN-WORLD: A dark monitoring board. Page #0B0F14, panels #121820 with 1px hairline borders and 6px radius, text #E6EDF3 and #8B98A5. Data blue #4C9BE8 for daytime and the main series, violet #8B7CF6 for night and highlights, coral #F0734F only for "live now". Globe: ocean #0D131A, land #2B3A4B, night as a 45% black overlay. Tabular figures; no shadows, glow or gradients.
 
-STORY: The visitor sees the tide moving right now, learns that coding follows the sun, reads seven questions each answered by one curve or table, and leaves remembering one number (the night share, or pushes arriving 17 hours late).
+STORY: The visitor sees events pulse on the turning globe, notices the night side is still busy, reads the panels for when, where and how late, and leaves remembering one number (the night share, or pushes arriving 17 hours late) plus a sense of the Kafka-to-TimescaleDB pipeline behind it.
 
-FIRST VIEWPORT: The question "Who's coding right now?" top left, the live count beside it in large tabular figures. Below, a full-width 24-hour tide curve fills about 60% of the viewport height, night hours as deeper water, high and low water annotated with hour and count. Live events land as coral ticks at their local hour. The 24h / 7d switch sits top right.
+FIRST VIEWPORT: "Who's coding right now?" top left, the live count top right. The globe fills the left of the hero panel; window totals and the latest-events feed sit to its right. The 24h / 7d switch is in the sticky header.
 
-FORM: Tide Table; my grounded list position 4, chosen from the safer-register round 2; seed key 0b33b802.
+## Open decisions
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+- Typeface: still the system UI stack; a workhorse face with tabular figures could replace it.
+- Leaderboard groups by city name only, so same-named cities in different countries merge.
