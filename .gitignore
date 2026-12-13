@@ -103,3 +103,11 @@ Thumbs.db
 
 # CSV data files (generated)
 *.csv
+
+# Terraform: local working files, state and the backend settings file.
+# .terraform.lock.hcl (provider versions) is committed.
+terraform/.terraform/
+*.tfstate
+*.tfstate.*
+terraform/backend.hcl
+*.tfvars

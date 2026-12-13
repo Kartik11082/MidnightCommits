@@ -324,7 +324,7 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 | `aws_eip` | Fixed public IP. Its public DNS name (`ec2-….compute.amazonaws.com`) is CloudFront's origin address; CloudFront needs a DNS name, not an IP |
 | `aws_security_group` | Inbound: port 8000 from the CloudFront prefix list only (looked up with `data "aws_ec2_managed_prefix_list"`). No port 22. Outbound: all, so the poller and enricher can reach GitHub. The prefix list counts as about 55 of a security group's 60 rules, so keep other inbound rules out of this group |
 | `aws_iam_role` + `aws_iam_instance_profile` | `AmazonSSMManagedInstanceCore` (Session Manager), plus read access to `/midnight-commits/*` parameters only |
-| `aws_ssm_parameter` (SecureString) for `GITHUB_TOKEN` and the DB password | Created by Terraform with a placeholder and `ignore_changes = [value]`. The real values are set once with `aws ssm put-parameter`, so secrets never appear in `.tf` files or in Terraform state |
+| SSM parameters (SecureString) for `GITHUB_TOKEN` and the DB password | **Not** managed by Terraform: created once with `aws ssm put-parameter` (see `terraform/README.md`). A parameter Terraform manages is read back into the state file on every refresh, secret value included, even with `ignore_changes`. Terraform only grants the instance role read access to `/midnight-commits/*` |
 | `aws_s3_bucket` + `aws_s3_bucket_public_access_block` + `aws_s3_bucket_policy` | The dashboard build. All public access blocked; the policy lets only this distribution read it (`cloudfront.amazonaws.com` with an `AWS:SourceArn` condition) |
 | `aws_cloudfront_origin_access_control` | Signs CloudFront's requests to the bucket |
 | `aws_cloudfront_distribution` | Two origins (S3, EC2 on HTTP port 8000) and the three path behaviours above; `default_root_object = "index.html"`; `viewer_certificate { cloudfront_default_certificate = true }`; `price_class = "PriceClass_100"` (North America and Europe edges, the cheapest) |
@@ -352,7 +352,7 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 1. ~~**Two Kafka listeners:** internal `kafka:9092` for containers, external `127.0.0.1:9092` for host tools.~~ Done (Stage 4).
 2. **No hard-coded URLs in the UI:** the dashboard reads `VITE_API_BASE` (done); production builds still need the same-origin default above.
 3. ~~**Every process in a container:** poller, enricher, indexer and API in `docker-compose.yml`; deploy = `git pull` + `docker compose up -d`.~~ Done (Stage 4).
-4. **Secrets out of `.env` in production:** SSM Parameter Store, created by Terraform, values set outside it.
+4. **Secrets out of `.env` in production:** SSM Parameter Store, created with the AWS CLI; the instance writes `.env` from them on first start.
 5. ~~**One schema source:** a single schema file (finishes issue 1).~~ Done (Stage 5): `schema.sql`.
 
 ## Alternatives considered
