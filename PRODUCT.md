@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-React on Vite, replacing the Create React App UI in `midnight-commit-ui/`. Talks to the FastAPI service in `api.py` (REST `/stats/*`, WebSocket `/ws`).
+React on Vite, in `dashboard/`. It replaced the Create React App UI in `midnight-commit-ui/`. Talks to the FastAPI service in `api.py` (REST `/stats/*`, WebSocket `/ws`).
 
 ## Users
 
@@ -22,11 +22,11 @@ Success: a visitor scrolls through, understands every answer without help, and r
 
 ## Positioning
 
-Most "live GitHub" demos plot activity as if it is happening now. This one knows each event's local time and day or night at the developer's location, and is honest about how late GitHub delivers events (pushes, branch creations and deletions arrive about 17 hours late). Every answer also says how it was computed, in plain words and in the pipeline's own terms, so the page doubles as a walkthrough of the data engineering behind it.
+Most "live GitHub" demos plot activity as if it is happening now. This one knows each event's local time and day or night at the developer's location, and is honest about how late GitHub delivers events (pushes, branch creations and deletions arrive about 16 to 18 hours late). Every answer also says how it was computed, in plain words and in the pipeline's own terms, so the page doubles as a walkthrough of the data engineering behind it.
 
 ## Operating Context
 
-Viewed on desktop and mobile, usually once, with no login. Data comes from the running pipeline: live events over `/ws`, and windowed aggregates over `/stats/*?hours=N`.
+Live at https://dr1j0koth1jr9.cloudfront.net/. Viewed on desktop and mobile, usually once, with no login. Data comes from the running pipeline: live events over `/ws`, and windowed aggregates over `/stats/*?hours=N`.
 
 ## Capabilities and Constraints
 
@@ -34,7 +34,7 @@ Viewed on desktop and mobile, usually once, with no login. Data comes from the r
 - A country-only location is placed on the country's biggest city on its main time zone, so it shares that city's point on a map. The page draws it as a hollow ring.
 - The live stream can deliver the same event twice, about a minute apart (the poller's pages overlap). The database drops the copy; the page skips repeated ids itself.
 - Only events whose actor location was matched have a place, local hour and day/night. Answers about place or time of day must say they cover located events.
-- Pushes, branch creations and deletions arrive about 17 hours after they happen; every other type arrives about 5 minutes late, because GitHub's public feed runs that far behind. Anything presented as "now" uses event time, not arrival time.
+- Pushes, branch creations and deletions arrive about 16 to 18 hours after they happen; every other type arrives about 5 minutes late, because GitHub's public feed runs that far behind. Anything presented as "now" uses event time, not arrival time.
 - Aggregates refresh every 15 minutes; polling faster than about once a minute adds nothing.
 - The pipeline samples GitHub's public feed, not all of GitHub. Prefer shares and ratios over raw totals.
 

@@ -48,12 +48,37 @@ terraform apply
 ```
 
 - The first apply takes 10-15 minutes, mostly CloudFront. It prints
-  `dashboard_url`, `dashboard_bucket` and `distribution_id`.
+  `dashboard_url`, `dashboard_bucket`, `distribution_id`, `instance_id` and
+  `origin_dns_name`.
 - The instance's first start takes a few more minutes (packages, image build). Follow it from a
-  shell on the instance: `aws ssm start-session --target <instance_id>`, then
+  shell on the instance (needs the AWS CLI's Session Manager plugin):
+  `aws ssm start-session --region us-east-2 --target <instance_id>`, then
   `sudo tail -f /var/log/cloud-init-output.log`.
 - `terraform destroy` removes everything except the state bucket and the two
   parameters. The database is on the instance's disk and is deleted with it.
+
+## Update the server
+
+The instance does not update itself. After merging a change to the pipeline,
+the API or the Compose files into the branch it cloned, open a shell on it:
+
+```bash
+aws ssm start-session --region us-east-2 --target <instance_id>
+```
+
+Then, on the instance:
+
+```bash
+sudo -i
+cd /opt/midnight-commits
+git pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose ps
+```
+
+`schema.sql` only runs when the database volume is new, so apply a schema
+change by hand. `terraform apply` doesn't deploy code, and an edited startup
+script doesn't replace the instance.
 
 ## Upload the dashboard
 

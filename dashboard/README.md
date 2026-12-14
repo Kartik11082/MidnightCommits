@@ -2,6 +2,8 @@
 
 A one-page dashboard for the pipeline in the repo root: a rotating day/night globe of where developers are active, then six plain-language questions about how the world writes code, each answered with one visual and a note on how it is computed. It reads `/stats/*` once a minute and the live `/ws` stream from `api.py`.
 
+Live at https://dr1j0koth1jr9.cloudfront.net/.
+
 ## Run it
 
 Start the pipeline first (`docker compose up -d` in the repo root), then:
@@ -26,7 +28,10 @@ src/questions/         one file per panel; Question.jsx has the shared panel and
 src/pending.js         loading, error and empty messages
 src/format.js          number, time and event-name formatting
 src/geometry.js        where the sun is overhead right now
+src/useWidth.js        measures a panel's width, for drawings sized in pixels
 src/sampleData.js      sample data for ?sample
 ```
+
+To publish a new build, see "Upload the dashboard" in `terraform/README.md`.
 
 The design brief is in `.impeccable/surfaces/dashboard-index-html.md`; product facts are in `PRODUCT.md`.

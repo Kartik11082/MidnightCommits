@@ -1,3 +1,5 @@
+> **No longer used.** This was the first UI for Midnight Commits; `dashboard/` replaced it.
+
 # Getting Started with Create React App
 
 This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
