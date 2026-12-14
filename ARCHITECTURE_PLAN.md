@@ -335,7 +335,7 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 
 **State:** Terraform's record of what it created lives in an S3 bucket with versioning, not on a laptop. It uses S3's native state locking (`use_lockfile = true`, Terraform 1.10 or later), so no DynamoDB table is needed. That bucket is the one thing created by hand, once, before the first `terraform init`.
 
-**Rough cost** (us-east-1, on-demand, from memory; check current pricing): EC2 t4g.small ~$12/month (t4g.medium ~$24), public IPv4 address ~$3.60, 30 GB gp3 ~$2.40. CloudFront, S3 and Parameter Store cost close to nothing at portfolio traffic. About $18/month in total.
+**Rough cost** (us-east-2 Ohio, on-demand, from memory; check current pricing): EC2 t4g.small ~$12/month (t4g.medium ~$24), public IPv4 address ~$3.60, 30 GB gp3 ~$2.40. CloudFront, S3 and Parameter Store cost close to nothing at portfolio traffic. About $18/month in total.
 
 **Before the first apply:**
 - ~~**Memory:**~~ Measured locally: about 1 GB in total, of which Kafka ~600 MB with a 1 GB heap reserved, enricher ~140 MB, Postgres ~130 MB, the other three under 60 MB each. `docker-compose.prod.yml` caps Kafka's heap at 512 MB, so a t4g.small (2 GB) fits with room for the OS.

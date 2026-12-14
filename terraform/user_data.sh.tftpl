@@ -18,14 +18,18 @@ mkswap /swapfile
 swapon /swapfile
 echo '/swapfile none swap defaults 0 0' >> /etc/fstab
 
-# Docker and git from Amazon Linux; the Compose plugin from Docker's
-# releases, because Amazon Linux doesn't package it.
+# Docker and git from Amazon Linux. The Compose and Buildx plugins come from
+# Docker's releases: Amazon Linux doesn't package Compose, and its Buildx is
+# too old for `compose build` (it needs 0.17 or later).
 dnf install -y docker git
 systemctl enable --now docker
-mkdir -p /usr/local/lib/docker/cli-plugins
-curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+PLUGINS=/usr/local/lib/docker/cli-plugins
+mkdir -p "$PLUGINS"
+curl -fsSL -o "$PLUGINS/docker-compose" \
   "https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-aarch64"
-chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+curl -fsSL -o "$PLUGINS/docker-buildx" \
+  "https://github.com/docker/buildx/releases/download/${buildx_version}/buildx-${buildx_version}.linux-arm64"
+chmod +x "$PLUGINS/docker-compose" "$PLUGINS/docker-buildx"
 
 git clone --depth 1 --branch "${repo_branch}" "${repo_url}" "$APP_DIR"
 cd "$APP_DIR"
