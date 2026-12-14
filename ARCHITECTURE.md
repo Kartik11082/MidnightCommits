@@ -11,6 +11,9 @@ GitHub /events ─► poller.py ─► Kafka "github.raw" ─► enricher.py ─
                                                                                                │                    │
                                                                                                └─► api.py ◄─────────┘
                                                                                                     /ws    /stats/*
+                                                                                                        │
+                                                                                                        ▼
+                                                                                                    dashboard/
 ```
 
 ## Containers (`docker-compose.yml`)
@@ -60,11 +63,25 @@ Kafka has no named volume, so its messages are lost when the container is recrea
 | `GET /stats/local-hours` | aggregate | per local hour 0-23: `count`, `night` |
 | `GET /stats/timeline` | aggregate | per UTC hour, type and day/night: `events`, `panic`; `?country=DE` filters |
 | `GET /stats/types` | aggregate | per type: `events`, `located`, `night`, `after_hours` |
-| `GET /stats/freshness` | `events` | per type: `median_delay_s`, `p90_delay_s` for events that arrived in the window |
+| `GET /stats/freshness` | `events` | per type: `events`, `median_delay_s`, `p90_delay_s` for events that arrived in the window |
 | `GET /stats/total` | both | `total_events`, `unique_cities`, `panic_pushes`, `unique_actors` |
 
 Every `/stats` endpoint takes `?hours=N` (1-2160, default 24). Stats from the aggregate count whole hours of event time. `/stats/freshness` uses arrival time instead.
 
+## Dashboard (`dashboard/`)
+
+A static React app built with Vite; it is not part of Compose. It polls `/stats/*` once a minute for the last 24 hours or 7 days and keeps one `/ws` connection open. It skips repeated event ids, and reconnects after 1 s, doubling up to 30 s. `dashboard/README.md` covers its files. It replaces `midnight-commit-ui/`, which is no longer used.
+
+## On AWS
+
+Live at https://dr1j0koth1jr9.cloudfront.net/, set up by `terraform/`:
+
+- One CloudFront distribution serves the dashboard from a private S3 bucket and forwards `/stats/*` (cached 60 s) and `/ws` to the API.
+- One EC2 instance (`t4g.small`) runs the Compose stack with `docker-compose.prod.yml` on top: the API listens on every interface, Kafka and Postgres publish no ports, Kafka's heap is capped at 512 MB and container logs are capped.
+- The instance accepts port 8000 from CloudFront only. Shell access is SSM Session Manager, and the two secrets are in SSM Parameter Store.
+
+`terraform/README.md` has the setup and deploy steps.
+
 ## Running locally
 
-See the README: create `.env`, then `docker compose up -d --build`. The React UI in `midnight-commit-ui/` still expects the old message shape and is not part of Compose.
+See the README: create `.env`, run `docker compose up -d --build`, then start the dashboard with `npm run dev` in `dashboard/`.

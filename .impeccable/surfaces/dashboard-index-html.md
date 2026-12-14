@@ -9,7 +9,7 @@ related_targets: []
 
 ## Scope and mode
 
-- Target: the Vite app in `dashboard/` (single page). `midnight-commit-ui/` stays untouched until the new app replaces it.
+- Target: the Vite app in `dashboard/` (single page). It replaced `midnight-commit-ui/`, which is no longer used.
 - Mode: Operate-leaning Persuade. It is a data dashboard first: every panel must be readable at a glance. A portfolio visitor should still leave remembering one finding and understanding how the pipeline produced it.
 
 ## Structure
@@ -49,7 +49,7 @@ THESIS: Coding follows the sun. The globe shows where it is happening and which 
 
 OWN-WORLD: A dark monitoring board. Page #0B0F14, panels #121820 with 1px hairline borders and 6px radius, text #E6EDF3 and #8B98A5. Data blue #4C9BE8 for daytime and the main series, violet #8B7CF6 for night and highlights, coral #F0734F only for "live now". Globe: ocean #0D131A, land #2B3A4B, night as a 45% black overlay. Tabular figures; no shadows, glow or gradients.
 
-STORY: The visitor sees events pulse on the turning globe, notices the night side is still busy, reads the panels for when, where and how late, and leaves remembering one number (the night share, or pushes arriving 17 hours late) plus a sense of the Kafka-to-TimescaleDB pipeline behind it.
+STORY: The visitor sees events pulse on the turning globe, notices the night side is still busy, reads the panels for when, where and how late, and leaves remembering one number (the night share, or pushes arriving about 16 hours late) plus a sense of the Kafka-to-TimescaleDB pipeline behind it.
 
 FIRST VIEWPORT: "Who's coding right now?" top left, the live count top right. The globe fills the left of the hero panel; window totals and the latest-events feed sit to its right. The 24h / 7d switch is in the sticky header.
 

@@ -1,12 +1,12 @@
 # Midnight Commits - Target Architecture Plan
 
-Status: **Stages 1-5 implemented**; Stage 6 (AWS) is written in `terraform/` and `docker-compose.prod.yml` but not yet applied. `ARCHITECTURE.md` describes the system as it runs today.
+Status: **Stages 1-6 implemented**; the AWS deployment is live at https://dr1j0koth1jr9.cloudfront.net/. `ARCHITECTURE.md` describes the system as it runs today.
 
 ## Goals and constraints
 
 - Keep the architecture simple: few services, easy to explain.
 - Keep Kafka (learning and showing data engineering patterns).
-- Run locally with Docker Compose now, host on AWS later.
+- Run locally with Docker Compose; host on AWS.
 - Cheap enough to leave running.
 - **Scope:** capture every public GitHub event, enrich it with fields a dashboard can chart, and show them in the dashboard in `dashboard/` (a static Vite app).
 - **Enrichment stays simple:** rules and lookups only (Tier 1). No LLM, no ML models, no stateful scoring.
@@ -49,7 +49,7 @@ Kafka plus Postgres (TimescaleDB) on one machine. Capture and enrichment are sep
                                                                                        │ /ws  /stats
  ──────────────────────────────────────────────────────────────────────────────────────┼──────────────
                                                                                        ▼
-                                                                                 clients (frontend later)
+                                                                                 browser (dashboard/)
 ```
 
 | Piece | Job | Reads from | Writes to |
@@ -61,9 +61,9 @@ Kafka plus Postgres (TimescaleDB) on one machine. Capture and enrichment are sep
 | `api.py` | Live stream and stats | `midnight-commits`, TimescaleDB | Clients |
 | TimescaleDB | Recent history plus continuous aggregates | - | - |
 
-### Changes compared with today
+### Changes compared with the original system
 
-| Today | Target |
+| Before | Now |
 |---|---|
 | Zookeeper + Kafka | Kafka in KRaft mode (one container) |
 | Postgres | Postgres with the TimescaleDB image (same container count) |
@@ -79,11 +79,11 @@ Kafka plus Postgres (TimescaleDB) on one machine. Capture and enrichment are sep
 
 - **The log is the source of truth.** Kafka's `github.raw` topic holds the raw facts for its retention period (e.g. 7 days). Database tables and the UI buffer are views that can be rebuilt from it within that window.
 - **Two topics, two purposes.** `github.raw` = unchanged facts from GitHub. `midnight-commits` = our interpretation (location, local time, panic, commit type). Interpretation can have bugs; keeping raw data allows re-processing.
-- **Capture never waits on enrichment.** The poller makes one API call per minute and nothing else, so slow or skipped lookups never cost an event.
+- **Capture never waits on enrichment.** The poller reads three pages of the feed per poll and nothing else, so slow or skipped lookups never cost an event.
 - **Enrichment is best effort; capture is not.** Every event is stored. A lookup the budget can't afford leaves its fields `null` instead of dropping the event.
 - **Deterministic, versioned enrichment.** Every feature is a rule or a lookup, so replaying the same event gives the same result. Each enriched event carries `enrichment_version`.
 - **Event time vs ingest time.** Every message carries `event_time` (when it happened) and `ingest_time` (when we saw it). The difference is *freshness* and should be shown on the dashboard.
-- **Idempotent writes.** GitHub's event `id` is the primary key; `ON CONFLICT (id) DO NOTHING` drops repeats from overlapping polls.
+- **Idempotent writes.** The primary key is GitHub's event `id` plus `event_time`; `ON CONFLICT (id, event_time) DO NOTHING` drops repeats from overlapping polls.
 
 ## Enrichment (Tier 1)
 
@@ -97,12 +97,12 @@ Rules and cached lookups only. Most fields come from the event itself or from AP
 |---|---|---|
 | `event_time`, `ingest_time`, `delay_s` | `created_at`; time seen; difference | all |
 | `event_type`, `action` | `type`, `payload.action` (e.g. `opened`, `merged`, `closed`, `started`) | all |
-| `actor`, `repo`, `org`, `has_org` | top-level fields | all |
+| `actor`, `repo`, `org` | top-level fields | all |
 | `is_bot` | login ends in `[bot]` (confirmed by user `type == "Bot"` when the user is looked up) | all |
 | `branch`, `branch_prefix` | `ref` without `refs/heads/`; text before the first `/` (`hotfix`, `feature`, `dependabot`…) | Push, Create, Delete |
 | `pushed_to_default_branch` | branch equals the repo's `default_branch` (needs repo lookup; else `main` / `master`) | Push |
 | `pr_number`, `pr_merged` | `number`; `action == "merged"` | PullRequest |
-| `issue_labels`, `is_bug_label`, `issue_state`, `comment_count`, `reaction_count` | issue object | Issues, IssueComment |
+| `issue_number`, `issue_labels`, `is_bug_label`, `issue_state`, `comment_count`, `reaction_count`, `on_pull_request` | issue object | Issues, IssueComment |
 | `time_open_h` | `closed_at - created_at` | Issues (closed) |
 | `review_state` | `approved` / `changes_requested` / `commented` | PullRequestReview |
 | `release_tag`, `semver_major/minor/patch`, `is_prerelease`, `is_draft`, `asset_count` | release object; semver parsed from `tag_name` | Release |
@@ -124,7 +124,7 @@ Rules and cached lookups only. Most fields come from the event itself or from AP
 | Field | Rule |
 |---|---|
 | `additions`, `deletions`, `files_changed`, `size_bucket` | `stats`, `files`; S < 10 lines, M < 100, L < 1000, else XL |
-| `touches_tests`, `docs_only`, `deps_bump`, `ci_change` | file paths: `test`/`spec`; only `.md`/`docs/`; lockfiles and manifests; `.github/workflows/` |
+| `touches_tests`, `docs_only`, `deps_bump`, `ci_change` | file paths: `test`/`spec`; only `.md`/`.rst`/`docs/`; lockfiles and manifests; `.github/workflows/` |
 | `file_languages` | file extensions mapped to languages |
 | `is_signed` | `commit.verification.verified` |
 
@@ -140,14 +140,13 @@ Rules and cached lookups only. Most fields come from the event itself or from AP
 
 | Field | Rule |
 |---|---|
-| `repo_language`, `repo_topics`, `repo_license` | repo fields |
-| `repo_stars`, `repo_forks`, `repo_is_fork`, `repo_age_days`, `default_branch` | repo fields |
+| `repo_language`, `repo_topics`, `repo_stars`, `default_branch` | repo fields |
 
 **6. Location and local time (local data, no API call)**
 
 | Field | Rule |
 |---|---|
-| `city`, `country_code`, `lat`, `lon`, `timezone` | Match `location_raw` against geonamescache cities: whole words only, also `alternatenames`, ties broken by population, trailing country name honoured. Country-only text falls back to the country. |
+| `city`, `country_code`, `latitude`, `longitude`, `timezone` | Match `location_raw` against geonamescache cities: whole words only, also `alternatenames`, ties broken by population, trailing country name honoured. Country-only text falls back to the country. |
 | `location_confidence` | `city` / `country` / `none` |
 | `local_hour`, `local_weekday`, `is_weekend`, `is_after_hours` | `event_time` converted with `zoneinfo` and the city's `timezone`; after-hours = outside 09:00-18:00 local |
 | `day_night` | sunrise / sunset at `lat`, `lon` (existing `astral` code) |
@@ -166,13 +165,13 @@ The token allows 5,000 calls per hour. At up to 100 events per poll, enrichment 
 
 | Call | When | Priority |
 |---|---|---|
-| `/events` (poller) | once a minute (~60/h) | always |
+| `/events` (poller) | 3 pages a minute (up to 180/h; unchanged pages are free) | always |
 | `/users/{login}` | first time a human actor is seen (cached) | 1 |
 | `/repos/{repo}/commits/{sha}` | each human push | 2 |
 | `/repos/{repo}` | first time a repo is seen (cached) | 3 |
 
 - Bots are never looked up.
-- The enricher reads `X-RateLimit-Remaining` from each response and skips lookups (fields `null`, `lookups_skipped` set) while it is below a reserve, e.g. 300.
+- The enricher reads `X-RateLimit-Remaining` from each response and skips lookups (fields `null`, `lookups_skipped` set) while it is at or below that lookup's reserve: 900 for repos, 600 for commits, 300 for users.
 - Cache hit rates rise as the process runs, so the skip rate should fall over time.
 
 ### Not in scope
@@ -203,13 +202,13 @@ User cached (Berlin, account 6 years old), one commit call (2 files, 8 lines), r
 
 ```
 topic: midnight-commits   key: "octo-dev/api"
-{"id":"52819374651","event_type":"PushEvent","actor":"octo-dev","repo":"octo-dev/api","is_bot":false,
- "city":"Berlin","country_code":"DE","location_confidence":"city","local_hour":3,"local_weekday":"Sun",
- "day_night":"NIGHT","is_after_hours":true,
- "commit_type":"other","is_panic":true,"branch":"main","pushed_to_default_branch":true,
- "files_changed":2,"size_bucket":"S","touches_tests":false,"repo_language":"Go",
+{"id":52819374651,"event_type":"PushEvent","actor":"octo-dev","repo":"octo-dev/api","is_bot":false,
+ "city":"Berlin","country_code":"DE","location_confidence":"city","local_hour":3,"local_weekday":7,
+ "day_night":"NIGHT","is_after_hours":true,"is_panic":true,"repo_language":"Go",
  "event_time":"2026-12-13T02:10:00Z","ingest_time":"2026-12-13T19:10:05Z","delay_s":61205,
- "enrichment_version":1,"lookups_skipped":[]}
+ "features":{"commit_type":"other","branch":"main","pushed_to_default_branch":true,
+             "files_changed":2,"size_bucket":"S","touches_tests":false,"lookups_skipped":[]},
+ "enrichment_version":6}
 ```
 
 Event B: `"event_type":"PullRequestEvent"`, `"action":"opened"`, Tokyo, `"local_hour":4`, `"day_night":"NIGHT"`, `"delay_s":365`. No commit call (not a push).
@@ -228,7 +227,7 @@ Each consumer group has its own saved position:
 |---|---|---|---|
 | `enricher` | `github.raw` | where it last stopped | Works through raw events at the pace the budget allows |
 | `indexer-group` | `midnight-commits` | 1041 | Event A is next |
-| `api-live` | `midnight-commits` | end of log | Only new messages |
+| none (`api.py` has no group) | `midnight-commits` | end of log | Only new messages |
 
 Retention (e.g. 7 days) keeps messages whether or not anyone has read them.
 
@@ -238,20 +237,23 @@ Retention (e.g. 7 days) keeps messages whether or not anyone has read them.
 
 ### 4b. History path (a few ms later)
 
-`indexer.py` inserts into `events` with `ON CONFLICT (id) DO NOTHING`. A continuous aggregate maintains the stats:
+`indexer.py` inserts into `events` with `ON CONFLICT (id, event_time) DO NOTHING`. A continuous aggregate maintains the stats:
 
 ```sql
-CREATE MATERIALIZED VIEW activity_hourly WITH (timescaledb.continuous) AS
-SELECT time_bucket('1 hour', event_time) AS bucket, event_type, country_code, day_night,
+CREATE MATERIALIZED VIEW activity_hourly
+WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+SELECT time_bucket('1 hour', event_time) AS bucket,
+       event_type, is_bot, country_code, city, local_hour, day_night, is_after_hours,
        count(*) AS events, count(*) FILTER (WHERE is_panic) AS panic
-FROM events GROUP BY bucket, event_type, country_code, day_night;
+FROM events
+GROUP BY bucket, event_type, is_bot, country_code, city, local_hour, day_night, is_after_hours;
 ```
 
-Event A lands in the 02:00-03:00 DE NIGHT bucket even though it arrived 17 hours late, because the view groups by `event_time` and its refresh policy re-checks the last 3 days.
+Event A lands in the 02:00-03:00 DE NIGHT bucket even though it arrived 17 hours late, because the view groups by `event_time` and its refresh policy re-checks the last 30 days.
 
 ```
-GET /stats/hourly?country=DE
-→ [{"bucket":"2026-12-13T02:00Z","event_type":"PushEvent","day_night":"NIGHT","events":14,"panic":3}, ...]
+GET /stats/timeline?country=DE
+→ [{"bucket":"2026-12-13T02:00:00Z","event_type":"PushEvent","day_night":"NIGHT","events":14,"panic":3}, ...]
 ```
 
 ## Failure handling
@@ -261,9 +263,9 @@ GET /stats/hourly?country=DE
 | Indexer down for 2 hours | Messages wait in Kafka; on restart it continues from its saved offset. | Retention plus saved position. |
 | Enricher down or slow | Raw events wait in `github.raw`; the poller keeps capturing. | Capture and enrichment are separate. |
 | Rate limit nearly used up | Enricher skips lookups and stores `null` fields with `lookups_skipped` set. | Events are never dropped for budget. |
-| API restarts | Clients reconnect after 3 s and get new messages. | Live view only needs new data. |
+| API restarts | Clients reconnect (after 1 s, doubling up to 30 s) and get new messages. | Live view only needs new data. |
 | Same event fetched twice | Kafka has 2 copies; Postgres keeps 1; clients dedupe by `id`. | Dedup at cheap, reliable points. |
-| Enrichment rule bug found | Fix code, bump `enrichment_version`, reset the `enricher` group's offset on `github.raw`, re-enrich the last 7 days. | Raw facts never overwritten; older rows keep the old enrichment. |
+| Enrichment rule bug found | Fix code, bump `enrichment_version`, delete the affected rows from `events` (the indexer skips ids it already has), reset the `enricher` group's offset on `github.raw`, re-enrich the last 7 days. | Raw facts never overwritten; rows outside the replay keep the old enrichment. |
 | EC2 machine lost | Kafka log and database history are gone; collection restarts from empty. | Not covered: there is no off-machine copy. EBS snapshots of the data volume are the simple fix if history matters. |
 | EC2 stopped or API down | The dashboard still loads from S3 through CloudFront; panels say the API can't be reached and the live stream retries. | Static files and the API are separate origins behind one address. |
 
@@ -311,7 +313,7 @@ Every AWS resource above is created by Terraform, not by clicking in the console
 |---|---|---|
 | Create, change or destroy AWS resources | `terraform apply` / `terraform destroy` | Rarely: first setup, infrastructure changes |
 | First start of the pipeline on a new instance | EC2 `user_data` (cloud-init script, defined in Terraform) | Once, when the instance is created |
-| Deploy a new version of the pipeline or API | `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` on the instance, over SSM Session Manager | Every backend release |
+| Deploy a new version of the pipeline or API | `git pull` and `docker compose ... up -d --build` on the instance, over SSM Session Manager (steps in `terraform/README.md`) | Every backend release |
 | Deploy a new version of the dashboard | `npm run build`, `aws s3 sync dist/ s3://<bucket> --delete`, then `aws cloudfront create-invalidation --paths /index.html` | Every dashboard release |
 
 Only `index.html` needs invalidating: Vite gives every JS and CSS file a content hash in its name, so a new build has new file names and old cached copies are never asked for.
@@ -329,9 +331,9 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 | `aws_cloudfront_origin_access_control` | Signs CloudFront's requests to the bucket |
 | `aws_cloudfront_distribution` | Two origins (S3, EC2 on HTTP port 8000) and the three path behaviours above; `default_root_object = "index.html"`; `viewer_certificate { cloudfront_default_certificate = true }`; `price_class = "PriceClass_100"` (North America and Europe edges, the cheapest) |
 | `aws_cloudfront_cache_policy` | The 60 s policy for `/stats/*`. The managed policies are looked up with `data` sources |
-| Outputs | Dashboard URL, bucket name, distribution id, instance id |
+| Outputs | Dashboard URL, bucket name, distribution id, instance id, origin DNS name |
 
-**`user_data` script:** install Docker and the Compose plugin, clone the repo, read the SSM parameters into `.env`, and run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`.
+**`user_data` script:** add 1 GB of swap, install Docker with the Compose and Buildx plugins, clone the repo, read the SSM parameters into `.env`, and run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`.
 
 **State:** Terraform's record of what it created lives in an S3 bucket with versioning, not on a laptop. It uses S3's native state locking (`use_lockfile = true`, Terraform 1.10 or later), so no DynamoDB table is needed. That bucket is the one thing created by hand, once, before the first `terraform init`.
 
@@ -375,7 +377,7 @@ Only `index.html` needs invalidating: Vite gives every JS and CSS file a content
 | 3. Tier 1 enricher | `enricher.py` reads `github.raw`, adds the features above within the API budget, publishes to `midnight-commits`; `events` table replaces `commits`. Done. | Feature engineering, rate-limit budgeting, replay by resetting offsets |
 | 4. Simplify infra | Kafka in KRaft mode; two listeners; all processes in Compose; one shared WebSocket consumer. Done. | Kafka listeners, containerized deploys |
 | 5. History | TimescaleDB image, continuous aggregates, `/stats/*` endpoints for the new fields, freshness metric. Done: PostgreSQL 17 + TimescaleDB 2.32, `activity_hourly` aggregate, `/stats/timeline`, `/stats/types`, `/stats/freshness`. | Event time, materialized views |
-| 6. AWS | Terraform (`terraform/`, state in S3) creates EC2, Elastic IP, security group, IAM role, SSM parameters, the dashboard bucket and one CloudFront distribution in front of both; `user_data` starts the Compose stack. No domain needed. | Infrastructure as code (Terraform), CDN and origins, deployment, security groups, IAM |
+| 6. AWS | Terraform (`terraform/`, state in S3) creates EC2, Elastic IP, security group, IAM role, the dashboard bucket and one CloudFront distribution in front of both; `user_data` starts the Compose stack. The SSM parameters are created by hand. No domain needed. Done. | Infrastructure as code (Terraform), CDN and origins, deployment, security groups, IAM |
 
 ## Open questions
 
