@@ -1,0 +1,54 @@
+# Production settings for the AWS instance, layered on docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Local runs use docker-compose.yml alone and are unchanged. Compose merges
+# this file into the first one key by key; for lists such as ports, !reset
+# and !override (Compose 2.24 or later) replace the list instead of adding
+# to it.
+
+# Docker keeps every container's output in a log file that otherwise grows
+# without limit; on a small disk that matters. Keep 3 files of 10 MB each.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kafka:
+    # Start again after a reboot or crash, like the pipeline containers.
+    restart: unless-stopped
+    logging: *logging
+    # Nothing on the server uses Kafka from outside Docker.
+    ports: !reset []
+    environment:
+      # The image reserves a 1 GB heap by default; at a few events per
+      # second Kafka needs far less, and the instance has 2 GB in total.
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+
+  postgres:
+    restart: unless-stopped
+    logging: *logging
+    # Reach the database with `docker compose exec postgres psql` instead.
+    ports: !reset []
+    environment:
+      # From .env (written from SSM Parameter Store), not the local default.
+      # Postgres only reads it when it creates a new, empty data volume.
+      POSTGRES_PASSWORD: ${DB_PASS:?DB_PASS must be set in .env}
+
+  poller:
+    logging: *logging
+
+  enricher:
+    logging: *logging
+
+  indexer:
+    logging: *logging
+
+  api:
+    logging: *logging
+    # Listen on every interface so CloudFront can reach it. The security
+    # group, not this binding, limits who gets in: CloudFront only.
+    ports: !override
+      - "8000:8000"

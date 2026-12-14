@@ -4,7 +4,7 @@ import { useLiveEvents } from './live';
 import { Activity } from './questions/Activity';
 import { Fixes } from './questions/Fixes';
 import { Lateness } from './questions/Lateness';
-import { LiveNow } from './questions/LiveNow';
+import { LiveGlobe } from './questions/LiveGlobe';
 import { NightShare } from './questions/NightShare';
 import { Places } from './questions/Places';
 import { WorkingHours } from './questions/WorkingHours';
@@ -21,7 +21,7 @@ const WINDOWS = [
 const SAMPLE = new URLSearchParams(window.location.search).has('sample');
 const SAMPLE_STATS = {
   status: 'ready',
-  data: { ...sampleData, leaderboard: sampleData.cities.slice(0, 5) },
+  data: { ...sampleData, leaderboard: sampleData.cities.slice(0, 5), places: sampleData.cities },
 };
 
 export default function App() {
@@ -60,13 +60,25 @@ export default function App() {
         </div>
       </header>
 
-      <main className="page">
-        <LiveNow status={status} hours={data?.localHours} live={live} windowLabel={windowLabel} />
-        <NightShare status={status} types={data?.eventTypes} windowLabel={windowLabel} />
-        <WorkingHours status={status} hours={data?.localHours} windowLabel={windowLabel} />
-        <Places status={status} leaderboard={data?.leaderboard} places={live.places} windowLabel={windowLabel} />
-        <Fixes status={status} byDaylight={data?.fixesByDaylight} windowLabel={windowLabel} />
-        <Activity status={status} types={data?.eventTypes} windowLabel={windowLabel} />
+      {/* The board: wide panels on their own, smaller ones paired in a row. */}
+      <main className="page board">
+        <LiveGlobe
+          status={status}
+          places={data?.places}
+          types={data?.eventTypes}
+          leaderboard={data?.leaderboard}
+          live={live}
+          windowLabel={windowLabel}
+        />
+        <WorkingHours status={status} hours={data?.localHours} ticks={live.ticks} windowLabel={windowLabel} />
+        <div className="board-row">
+          <NightShare status={status} types={data?.eventTypes} windowLabel={windowLabel} />
+          <Fixes status={status} byDaylight={data?.fixesByDaylight} windowLabel={windowLabel} />
+        </div>
+        <div className="board-row">
+          <Places status={status} leaderboard={data?.leaderboard} windowLabel={windowLabel} />
+          <Activity status={status} types={data?.eventTypes} windowLabel={windowLabel} />
+        </div>
         <Lateness status={status} freshness={data?.freshness} />
       </main>
 

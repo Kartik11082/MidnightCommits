@@ -26,7 +26,11 @@ export function Activity({ status, types, windowLabel }) {
           {formatPercent(top.events, total)} of everything.
         </>
       }
-      note={`All public events in ${windowLabel}, located or not.`}
+      note={`All public events in ${windowLabel}, located or not, bots included.`}
+      method={{
+        text: 'A straight count of every public event by its GitHub type. Types under 1% each are folded into “Everything else”.',
+        source: 'activity_hourly → SUM(events) GROUP BY event_type',
+      }}
     >
       <ol className="rows">
         {shown.map((t) => (

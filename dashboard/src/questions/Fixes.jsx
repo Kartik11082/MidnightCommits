@@ -25,7 +25,11 @@ export function Fixes({ status, byDaylight, windowLabel }) {
           {nightRate > dayRate ? 'more often at night than by day.' : 'more often by day than at night.'}
         </>
       }
-      note={`A fix is a push whose commit message says fix, bug, hotfix, revert or similar, or that went to a hotfix branch. Pushes with a known location, in ${windowLabel}.`}
+      note={`Pushes with a known location, in ${windowLabel}.`}
+      method={{
+        text: 'The pipeline fetches each push’s latest commit and flags it as a fix if the message contains a word like fix, bug or revert, or the branch starts with hotfix/. Pushes whose commit couldn’t be fetched (the GitHub API budget ran out) count as non-fixes, so this is a lower bound.',
+        source: 'regex on commit message → is_panic → activity_hourly → SUM(panic) / SUM(pushes) by day_night',
+      }}
     >
       <div className="fix-groups">
         <FixGrid label="Day" rate={dayRate} />

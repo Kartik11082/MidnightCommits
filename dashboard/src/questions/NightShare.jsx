@@ -23,9 +23,11 @@ export function NightShare({ status, types, windowLabel }) {
           the developer lives.
         </>
       }
-      note={`Day or night is worked out from the sun’s position at the developer’s location. Based on ${formatNumber(
-        located,
-      )} events with a known location in ${windowLabel}.`}
+      note={`Based on ${formatNumber(located)} events with a known location in ${windowLabel}.`}
+      method={{
+        text: 'For every event, the sun’s height above the horizon is calculated for that moment at the developer’s location; below the horizon is night. The share is night events divided by all events with a known place.',
+        source: 'sun elevation at enrich time → day_night → activity_hourly → SUM(night) / SUM(located)',
+      }}
     >
       <div className="split-bar">
         <div className="split-day" style={{ flexGrow: 1 - nightShare }}>

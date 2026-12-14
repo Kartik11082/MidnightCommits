@@ -1,6 +1,6 @@
 # Midnight Commits - Target Architecture Plan
 
-Status: **Stages 1-5 implemented**; Stage 6 (AWS) is not started. `ARCHITECTURE.md` describes the system as it runs today.
+Status: **Stages 1-5 implemented**; Stage 6 (AWS) is written in `terraform/` and `docker-compose.prod.yml` but not yet applied. `ARCHITECTURE.md` describes the system as it runs today.
 
 ## Goals and constraints
 
@@ -8,7 +8,7 @@ Status: **Stages 1-5 implemented**; Stage 6 (AWS) is not started. `ARCHITECTURE.
 - Keep Kafka (learning and showing data engineering patterns).
 - Run locally with Docker Compose now, host on AWS later.
 - Cheap enough to leave running.
-- **Scope: backend and analysis only.** Capture every public GitHub event and enrich it with fields a dashboard can chart. The frontend is out of scope for now.
+- **Scope:** capture every public GitHub event, enrich it with fields a dashboard can chart, and show them in the dashboard in `dashboard/` (a static Vite app).
 - **Enrichment stays simple:** rules and lookups only (Tier 1). No LLM, no ML models, no stateful scoring.
 
 Kafka is more than this data volume needs (a few events per second; Postgres alone with `LISTEN/NOTIFY` could serve it). It stays because it decouples ingest from consumers and its retained log allows replay.
@@ -20,7 +20,7 @@ Kafka is more than this data volume needs (a few events per second; Postgres alo
 | 1 | `schema.sql` and `indexer.py` define different `commits` tables. Docker creates the `schema.sql` one first (integer `id`, no `event_type` / `ref_type` / `description`), so the indexer's `CREATE TABLE IF NOT EXISTS` does nothing. | Every insert fails (`column "event_type" does not exist`); GitHub event IDs also overflow `integer`. No history is stored and `/stats/*` returns empty data. | Fixed (`5e9ea88`); `schema.sql` is now the only schema definition. |
 | 2 | GitHub's public `/events` feed delivers `PushEvent`, `CreateEvent` and `DeleteEvent` about 18 hours late (median), other types about 6 minutes. | `STALE_EVENT_THRESHOLD = 10000` drops almost every event. | Fixed: threshold is 2 days. |
 | 3 | `PushEvent` payloads no longer include `commits` (GitHub change, rollout planned Oct 2025). | Panic tag only fires for deletes; `message_length` is always 0. | Fixed: head commit fetched per push. |
-| 4 | UI charts use hard-coded, randomly incremented data. `App.js` never calls `/stats/*`; `Dashboard.js` is not imported; `socket.io-client` is unused. | Only the globe and release ticker show real data. | Open, frontend (out of scope). |
+| 4 | UI charts use hard-coded, randomly incremented data. `App.js` never calls `/stats/*`; `Dashboard.js` is not imported; `socket.io-client` is unused. | Only the globe and release ticker show real data. | Replaced: the Vite app in `dashboard/` reads `/stats/*` and `/ws` (`d11eb2a`, `9d29c3a`); `midnight-commit-ui/` is no longer used. |
 | 5 | One `/users/{name}` call per event, no cache; `/events` polled every 5 s. | Can exhaust the 5,000/hour token limit in under 15 minutes. | Fixed: user cache, 60 s `X-Poll-Interval`, ETag. |
 | 6 | Each browser tab creates its own Kafka consumer in `/ws`. | Broker load grows with viewers. | Fixed: `api.py` runs one shared reader for all clients. |
 | 7 | Only `PushEvent`, `CreateEvent` and `DeleteEvent` are kept, and any event without a matched location is dropped before Kafka. | About two-thirds of the feed is never captured; dropped events can't be recovered. | Fixed (Stage 2): every event is captured; location is `null` when unknown. |
@@ -265,30 +265,95 @@ GET /stats/hourly?country=DE
 | Same event fetched twice | Kafka has 2 copies; Postgres keeps 1; clients dedupe by `id`. | Dedup at cheap, reliable points. |
 | Enrichment rule bug found | Fix code, bump `enrichment_version`, reset the `enricher` group's offset on `github.raw`, re-enrich the last 7 days. | Raw facts never overwritten; older rows keep the old enrichment. |
 | EC2 machine lost | Kafka log and database history are gone; collection restarts from empty. | Not covered: there is no off-machine copy. EBS snapshots of the data volume are the simple fix if history matters. |
+| EC2 stopped or API down | The dashboard still loads from S3 through CloudFront; panels say the API can't be reached and the live stream retries. | Static files and the API are separate origins behind one address. |
 
 ## AWS deployment
 
+No domain is needed: CloudFront gives the distribution a free HTTPS address (`https://dxxxx.cloudfront.net`), and one address serves both the dashboard and the API.
+
 ```
-Route 53 (domain)
-   ├── app.example.com ──► CloudFront ──► S3 bucket (React build, when the frontend is in scope)
-   └── api.example.com ──► EC2 t4g.small, Elastic IP, Security Group: only 443 open
-                              └── docker compose:
-                                    caddy (HTTPS on 443, forwards /ws and /stats)
-                                    kafka, timescaledb   ← never exposed to the internet
-                                    poller, enricher, indexer, api
-   Secrets: GITHUB_TOKEN, DB password in SSM Parameter Store
-   Permissions: EC2 role may only read its SSM parameters
+Browser ──HTTPS──► CloudFront  (https://dxxxx.cloudfront.net, CloudFront's own certificate)
+                     ├─ /*                ──► S3 bucket: dashboard build (private, Origin Access Control)
+                     ├─ /stats/*          ──► EC2 :8000 over HTTP, cached 60 s
+                     └─ /ws               ──► EC2 :8000 over HTTP, WebSocket, not cached
+
+EC2 t4g (Elastic IP), Security Group: inbound 8000 from CloudFront only
+   └── docker compose:
+         api (port 8000)
+         kafka, timescaledb   ← never exposed to the internet
+         poller, enricher, indexer
+Secrets: GITHUB_TOKEN, DB password in SSM Parameter Store
+Shell access: SSM Session Manager (no SSH, no port 22)
 ```
 
-Caddy is needed because a page served over HTTPS can only open `wss://` connections, so the API needs a TLS certificate (Caddy gets one from Let's Encrypt automatically).
+**Why this shape:**
+- **HTTPS ends at CloudFront.** A page served over HTTPS can only open `wss://` connections and call `https://` APIs. CloudFront provides that with its own certificate, so the EC2 needs no certificate, no Caddy and no domain.
+- **One address, no CORS.** The dashboard calls `/stats/*` and `/ws` on the address it was loaded from; CloudFront routes them by path.
+- **Only CloudFront reaches the EC2.** The security group allows port 8000 only from AWS's managed prefix list `com.amazonaws.global.cloudfront.origin-facing`.
+- **The API is protected by the cache.** `/stats/*` is cached for 60 s with `hours` in the cache key, so the database answers each query about once a minute however many people are watching. This matches the dashboard's own once-a-minute polling, so visitors see nothing staler than they do today.
+- **Trade-off:** the CloudFront-to-EC2 hop is plain HTTP. Acceptable for public GitHub statistics; private data would need HTTPS to the origin, which means a certificate on the EC2 again.
+
+**Request paths:**
+
+| Path | Origin | Cache policy | Origin request policy |
+|---|---|---|---|
+| `/*` (default) | S3 | Managed `CachingOptimized` | none |
+| `/stats/*` | EC2 | Custom: 60 s TTL, query strings `hours` and `country` in the key (and forwarded) | none needed |
+| `/ws` | EC2 | Managed `CachingDisabled` | Managed `AllViewerExceptHostHeader` (forwards the WebSocket upgrade headers) |
+
+### Infrastructure as code: Terraform
+
+Every AWS resource above is created by Terraform, not by clicking in the console. The whole setup can then be reviewed in git, rebuilt from scratch, and torn down with one command (`terraform destroy`), which matters if it only runs for demos.
+
+**Three jobs, three tools.** Terraform creates the machine, the bucket, the CDN and everything around them. Docker Compose runs the pipeline on the machine, as it does locally. The AWS CLI uploads dashboard builds. Terraform does not deploy code changes.
+
+| Job | Tool | When |
+|---|---|---|
+| Create, change or destroy AWS resources | `terraform apply` / `terraform destroy` | Rarely: first setup, infrastructure changes |
+| First start of the pipeline on a new instance | EC2 `user_data` (cloud-init script, defined in Terraform) | Once, when the instance is created |
+| Deploy a new version of the pipeline or API | `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` on the instance, over SSM Session Manager | Every backend release |
+| Deploy a new version of the dashboard | `npm run build`, `aws s3 sync dist/ s3://<bucket> --delete`, then `aws cloudfront create-invalidation --paths /index.html` | Every dashboard release |
+
+Only `index.html` needs invalidating: Vite gives every JS and CSS file a content hash in its name, so a new build has new file names and old cached copies are never asked for.
+
+**What Terraform manages** (one root configuration in `terraform/`; no custom modules until something repeats):
+
+| Resource | Notes |
+|---|---|
+| `aws_instance` (t4g.small, Amazon Linux 2023, 30 GB gp3 root volume) | `lifecycle { ignore_changes = [ami, user_data] }`, so a newer AMI or an edited script doesn't replace the instance and wipe the Kafka log and database on its disk. See the memory check below before settling the size |
+| `aws_eip` | Fixed public IP. Its public DNS name (`ec2-….compute.amazonaws.com`) is CloudFront's origin address; CloudFront needs a DNS name, not an IP |
+| `aws_security_group` | Inbound: port 8000 from the CloudFront prefix list only (looked up with `data "aws_ec2_managed_prefix_list"`). No port 22. Outbound: all, so the poller and enricher can reach GitHub. The prefix list counts as about 55 of a security group's 60 rules, so keep other inbound rules out of this group |
+| `aws_iam_role` + `aws_iam_instance_profile` | `AmazonSSMManagedInstanceCore` (Session Manager), plus read access to `/midnight-commits/*` parameters only |
+| SSM parameters (SecureString) for `GITHUB_TOKEN` and the DB password | **Not** managed by Terraform: created once with `aws ssm put-parameter` (see `terraform/README.md`). A parameter Terraform manages is read back into the state file on every refresh, secret value included, even with `ignore_changes`. Terraform only grants the instance role read access to `/midnight-commits/*` |
+| `aws_s3_bucket` + `aws_s3_bucket_public_access_block` + `aws_s3_bucket_policy` | The dashboard build. All public access blocked; the policy lets only this distribution read it (`cloudfront.amazonaws.com` with an `AWS:SourceArn` condition) |
+| `aws_cloudfront_origin_access_control` | Signs CloudFront's requests to the bucket |
+| `aws_cloudfront_distribution` | Two origins (S3, EC2 on HTTP port 8000) and the three path behaviours above; `default_root_object = "index.html"`; `viewer_certificate { cloudfront_default_certificate = true }`; `price_class = "PriceClass_100"` (North America and Europe edges, the cheapest) |
+| `aws_cloudfront_cache_policy` | The 60 s policy for `/stats/*`. The managed policies are looked up with `data` sources |
+| Outputs | Dashboard URL, bucket name, distribution id, instance id |
+
+**`user_data` script:** install Docker and the Compose plugin, clone the repo, read the SSM parameters into `.env`, and run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`.
+
+**State:** Terraform's record of what it created lives in an S3 bucket with versioning, not on a laptop. It uses S3's native state locking (`use_lockfile = true`, Terraform 1.10 or later), so no DynamoDB table is needed. That bucket is the one thing created by hand, once, before the first `terraform init`.
+
+**Rough cost** (us-east-1, on-demand, from memory; check current pricing): EC2 t4g.small ~$12/month (t4g.medium ~$24), public IPv4 address ~$3.60, 30 GB gp3 ~$2.40. CloudFront, S3 and Parameter Store cost close to nothing at portfolio traffic. About $18/month in total.
+
+**Before the first apply:**
+- ~~**Memory:**~~ Measured locally: about 1 GB in total, of which Kafka ~600 MB with a 1 GB heap reserved, enricher ~140 MB, Postgres ~130 MB, the other three under 60 MB each. `docker-compose.prod.yml` caps Kafka's heap at 512 MB, so a t4g.small (2 GB) fits with room for the OS.
+- ~~**ARM images:**~~ Checked: `confluentinc/cp-kafka:7.4.0`, `timescale/timescaledb:2.32.3-pg17`, `python:3.13-slim` and `ghcr.io/astral-sh/uv:0.11.4` all publish `linux/arm64` builds.
+- ~~**Production Compose settings:**~~ Done: `docker-compose.prod.yml` publishes the API on `0.0.0.0:8000` (the security group limits who reaches it), publishes neither Kafka nor Postgres, takes the Postgres password from `.env`, restarts Kafka and Postgres after a reboot, and caps container log files. Needs Compose 2.24 or later for `!reset` / `!override`.
+- **Disk:** about 150,000 events a day at about 1.2 KB each in Postgres is roughly 5 GB a month. The volume is 30 GB (done). Still open, not blocking the first apply: a TimescaleDB retention policy on raw `events` (longer than the aggregate's 30-day refresh window, e.g. 45 days), needed within about four months.
+- ~~**Dashboard API address:**~~ Done: a production build calls the address the page was loaded from (`window.location.origin`), and `live.js` turns it into `wss://`.
+- ~~**Version pins:**~~ Done: Terraform `>= 1.10` and AWS provider `~> 6.0` in `versions.tf`, `.terraform.lock.hcl` committed, state and `.terraform/` gitignored.
+
+**A domain later** changes only the edge: an ACM certificate in us-east-1, an alias on the distribution and one DNS record. Nothing behind CloudFront changes.
 
 ### Prepare now so the move is painless
 
-1. **Two Kafka listeners:** internal `kafka:9092` for containers, external `127.0.0.1:9092` for host tools. Today there is only the external one.
-2. **No hard-coded URLs in the UI** (frontend, later): read the API and WebSocket URLs from `REACT_APP_API_URL` instead of `http://localhost:8000`.
-3. **Every process in a container:** add poller, enricher, indexer and API to `docker-compose.yml`; deploy = `git pull` + `docker compose up -d`.
-4. **Secrets out of `.env` in production:** SSM Parameter Store.
-5. **One schema source:** a single migration file (finishes issue 1).
+1. ~~**Two Kafka listeners:** internal `kafka:9092` for containers, external `127.0.0.1:9092` for host tools.~~ Done (Stage 4).
+2. ~~**No hard-coded URLs in the UI:**~~ Done: `VITE_API_BASE`, and the same-origin default in production builds.
+3. ~~**Every process in a container:** poller, enricher, indexer and API in `docker-compose.yml`; deploy = `git pull` + `docker compose up -d`.~~ Done (Stage 4).
+4. ~~**Secrets out of `.env` in production:**~~ Done in `terraform/`: SSM Parameter Store, created with the AWS CLI; the instance writes `.env` from them on first start.
+5. ~~**One schema source:** a single schema file (finishes issue 1).~~ Done (Stage 5): `schema.sql`.
 
 ## Alternatives considered
 
@@ -310,10 +375,11 @@ Caddy is needed because a page served over HTTPS can only open `wss://` connecti
 | 3. Tier 1 enricher | `enricher.py` reads `github.raw`, adds the features above within the API budget, publishes to `midnight-commits`; `events` table replaces `commits`. Done. | Feature engineering, rate-limit budgeting, replay by resetting offsets |
 | 4. Simplify infra | Kafka in KRaft mode; two listeners; all processes in Compose; one shared WebSocket consumer. Done. | Kafka listeners, containerized deploys |
 | 5. History | TimescaleDB image, continuous aggregates, `/stats/*` endpoints for the new fields, freshness metric. Done: PostgreSQL 17 + TimescaleDB 2.32, `activity_hourly` aggregate, `/stats/timeline`, `/stats/types`, `/stats/freshness`. | Event time, materialized views |
-| 6. AWS | EC2 + Caddy + SSM (S3/CloudFront once there is a frontend). | Deployment, security groups, IAM |
+| 6. AWS | Terraform (`terraform/`, state in S3) creates EC2, Elastic IP, security group, IAM role, SSM parameters, the dashboard bucket and one CloudFront distribution in front of both; `user_data` starts the Compose stack. No domain needed. | Infrastructure as code (Terraform), CDN and origins, deployment, security groups, IAM |
 
 ## Open questions
 
 - Run 24/7, or only for demos? (Demo-only makes option B affordable.)
+- Buy a domain for a nicer URL? Optional: it can be added to the distribution later without changing anything behind it.
 - Main goal: learning Kafka itself, or AWS data services experience? (Kafka points to A; AWS data services point to C.)
 - Keep the full raw payload in Postgres (an `events_raw` table with `jsonb`) so replay works beyond Kafka's 7-day retention?

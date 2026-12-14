@@ -4,9 +4,10 @@ import { Pending, Question } from './Question';
 
 const QUESTION = 'What time do developers actually work?';
 
-// Question 3: activity per local hour, split into day and night, beside a
-// tide table of the high and low points.
-export function WorkingHours({ status, hours, windowLabel }) {
+// Activity per local hour, split into day and night, beside a table of the
+// high and low points. Each live event lands as a coral mark on the bar of
+// its author's local hour, at the minute it happened.
+export function WorkingHours({ status, hours, ticks, windowLabel }) {
   const reason = pendingReason(status, !hours?.length);
   if (reason) return <Pending id="working-hours" question={QUESTION} reason={reason} />;
 
@@ -26,7 +27,11 @@ export function WorkingHours({ status, hours, windowLabel }) {
           <strong>{formatHour(low.hour)}</strong>.
         </>
       }
-      note={`Local hour of each event with a known location, in ${windowLabel}.`}
+      note={`Events with a known location, in ${windowLabel}. Coral marks are new events landing at their author’s local time.`}
+      method={{
+        text: 'Each event’s UTC timestamp is converted to the time zone of the matched place, so 14:00 means 2 pm where the developer is. The bars add up hourly counts that TimescaleDB keeps pre-computed, split by whether the sun was up.',
+        source: 'events → activity_hourly (continuous aggregate) → SUM(events) by local_hour, day_night',
+      }}
     >
       <div className="hours-layout">
         <div className="hour-bars" role="img" aria-label={`Events per local hour, highest at ${formatHour(high.hour)}.`}>
@@ -35,6 +40,11 @@ export function WorkingHours({ status, hours, windowLabel }) {
               <div className="hour-stack" style={{ height: `${(h.count / max) * 100}%` }}>
                 <div className="hour-day" style={{ flexGrow: h.count - h.night }} />
                 <div className="hour-night" style={{ flexGrow: h.night }} />
+                {ticks
+                  .filter((t) => Math.floor(t.hour) === h.hour)
+                  .map((t) => (
+                    <span key={t.id} className="hour-tick" style={{ left: `${(t.hour % 1) * 100}%` }} />
+                  ))}
               </div>
               <span className="hour-label" aria-hidden="true">
                 {h.hour % 6 === 0 ? formatHour(h.hour) : ''}

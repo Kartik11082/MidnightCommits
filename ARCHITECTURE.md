@@ -55,6 +55,7 @@ Kafka has no named volume, so its messages are lost when the container is recrea
 | `GET /` | - | status, topic, number of open WebSocket clients |
 | `WS /ws` | Kafka | every new enriched event, as JSON, to every client |
 | `GET /stats/leaderboard` | aggregate | top 5 `{city, count}` |
+| `GET /stats/places` | `events` | top 500 places `{city, country_code, lat, lon, count}`; `city` is null for country-only matches |
 | `GET /stats/panic` | `events` | panic vs. normal pushes by people: `count`, `avg_subject_length` |
 | `GET /stats/local-hours` | aggregate | per local hour 0-23: `count`, `night` |
 | `GET /stats/timeline` | aggregate | per UTC hour, type and day/night: `events`, `panic`; `?country=DE` filters |
