@@ -110,4 +110,7 @@ terraform/.terraform/
 *.tfstate
 *.tfstate.*
 terraform/backend.hcl
+# Saved plans (terraform plan -out) can contain secrets in plain text.
+terraform/tfplan
+*.tfplan
 *.tfvars

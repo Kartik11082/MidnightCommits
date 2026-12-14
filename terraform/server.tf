@@ -52,6 +52,7 @@ resource "aws_instance" "server" {
     repo_url        = var.repo_url
     repo_branch     = var.repo_branch
     compose_version = var.compose_version
+    buildx_version  = var.buildx_version
   })
 
   # Instance metadata only with a session token (IMDSv2).
@@ -77,7 +78,7 @@ resource "aws_instance" "server" {
 }
 
 # A fixed public address. CloudFront reaches the instance by the EIP's DNS
-# name (ec2-....compute-1.amazonaws.com): an origin must be a name, not an IP.
+# name (ec2-....compute.amazonaws.com): an origin must be a name, not an IP.
 resource "aws_eip" "server" {
   instance = aws_instance.server.id
   domain   = "vpc"

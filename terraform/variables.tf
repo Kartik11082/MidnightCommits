@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for every resource."
   type        = string
-  default     = "us-east-1"
+  default     = "us-east-2" # Ohio
 }
 
 variable "instance_type" {
@@ -26,6 +26,12 @@ variable "repo_branch" {
   description = "Branch the instance runs."
   type        = string
   default     = "main"
+}
+
+variable "buildx_version" {
+  description = "Docker Buildx release installed on the instance. Compose builds images with it and needs 0.17 or later; Amazon Linux's own is older."
+  type        = string
+  default     = "v0.39.0"
 }
 
 variable "compose_version" {

@@ -1,6 +1,9 @@
 # Midnight Commits on AWS
 
 Terraform for the setup described in `ARCHITECTURE_PLAN.md` (AWS deployment).
+Everything regional is in us-east-2 (Ohio), set by `region` in
+`variables.tf`; CloudFront is global. The secrets and the state bucket must
+be in the same region as `region`.
 - `server.tf`, `iam.tf`, `user_data.sh.tftpl`: one EC2 instance running the
   Docker Compose stack, its Elastic IP, a security group that only lets
   CloudFront in, and an IAM role for Session Manager and the secrets.
@@ -15,7 +18,8 @@ Terraform for the setup described in `ARCHITECTURE_PLAN.md` (AWS deployment).
    `backend.hcl` (not committed) and put the bucket name in it:
 
    ```bash
-   aws s3api create-bucket --bucket midnight-commits-tfstate-<account-id> --region us-east-1
+   aws s3api create-bucket --bucket midnight-commits-tfstate-<account-id> --region us-east-2 \
+     --create-bucket-configuration LocationConstraint=us-east-2
    aws s3api put-bucket-versioning --bucket midnight-commits-tfstate-<account-id> \
      --versioning-configuration Status=Enabled
    ```
@@ -25,9 +29,9 @@ Terraform for the setup described in `ARCHITECTURE_PLAN.md` (AWS deployment).
    enter the Terraform state file:
 
    ```bash
-   aws ssm put-parameter --region us-east-1 --type SecureString \
+   aws ssm put-parameter --region us-east-2 --type SecureString \
      --name /midnight-commits/github_token --value <github-token>
-   aws ssm put-parameter --region us-east-1 --type SecureString \
+   aws ssm put-parameter --region us-east-2 --type SecureString \
      --name /midnight-commits/db_password --value <a-new-random-password>
    ```
 

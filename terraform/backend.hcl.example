@@ -1,6 +1,6 @@
 # Copy to backend.hcl (not committed) and fill in your state bucket.
 bucket       = "midnight-commits-tfstate-REPLACE-WITH-ACCOUNT-ID"
 key          = "midnight-commits/terraform.tfstate"
-region       = "us-east-1"
+region       = "us-east-2"
 use_lockfile = true
 encrypt      = true
